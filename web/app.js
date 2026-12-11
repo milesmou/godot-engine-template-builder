@@ -35,10 +35,19 @@ let buildRunning = false;
 let buildStarting = false;
 let buildPoll = null;
 let buildPollTimer;
+let lastBuild = null;
+let buildFailureShown = false;
 const installButton = byID("install-tools");
 const buildButton = byID("start-build");
 const downloadDetails = byID("tool-download");
 const toolchainLabel = byID("toolchain-status");
+
+function setStatus(message, error = false) {
+  status.textContent = message;
+  status.classList.toggle("error", error);
+  if (message) status.title = message;
+  else status.removeAttribute("title");
+}
 
 function validate(data) {
   const format = data?.format ?? "web";
@@ -75,7 +84,7 @@ function load() {
       return saved.activeID;
     }
   } catch {
-    status.textContent = "无法读取已保存的配置，已载入示例";
+    setStatus("无法读取已保存的配置，已载入示例");
   }
   return profiles[0].id;
 }
@@ -193,7 +202,7 @@ async function installTools() {
   const version = profile.version;
   const request = {};
   installRequest = request;
-  status.textContent = "";
+  setStatus("");
   toolchainLabel.textContent = "正在准备编译工具";
   refreshToolchain();
   try {
@@ -201,7 +210,7 @@ async function installTools() {
     pollInstallProgress(request);
     await installation;
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
+    setStatus(error instanceof Error ? error.message : String(error), true);
   } finally {
     installRequest = null;
     downloadDetails.hidden = true;
@@ -224,7 +233,7 @@ function renderProfiles() {
     note.textContent = `${item.version} · ${item.format === "minigame" ? "Minigame" : "Web"}${drafts.has(item.id) ? " · 未保存" : ""}`;
     button.append(name, note);
     button.onclick = () => {
-      status.textContent = "";
+      setStatus("");
       selectProfile(item.id);
     };
     return button;
@@ -233,7 +242,7 @@ function renderProfiles() {
 
 function markChanged() {
   drafts.set(profile.id, profile);
-  status.textContent = "";
+  setStatus("");
   renderProfiles();
 }
 
@@ -322,7 +331,7 @@ function addProfile(data, notice) {
   const next = { ...validate(data), id: crypto.randomUUID() };
   persist([...profiles, next], next.id);
   selectProfile(next.id);
-  status.textContent = notice;
+  setStatus(notice);
 }
 
 function run(action) {
@@ -341,21 +350,42 @@ function updateBuildButton() {
   buildButton.textContent = buildRunning ? "构建中…" : "开始构建";
 }
 
+function buildLogText(build) {
+  if (!build) return "暂无构建记录";
+  return [build.stage, build.error, build.output, build.logPath && `日志文件 ${build.logPath}`, build.log]
+    .filter(Boolean).join("\n\n") || "暂无构建记录";
+}
+
+function renderBuildLog(build) {
+  const body = byID("dialog-body");
+  const text = buildLogText(build);
+  if (body.textContent === text) return;
+  const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 16;
+  body.textContent = text;
+  if (follow) body.scrollTop = body.scrollHeight;
+}
+
+function showBuildLog() {
+  byID("dialog-title").textContent = "构建日志";
+  renderBuildLog(lastBuild);
+  if (!dialog.open) dialog.showModal();
+  if (window.mygo) pollBuild();
+}
+
 function displayBuild(build, showStatus) {
+  lastBuild = build;
   buildRunning = build.running;
+  if (build.running) buildFailureShown = false;
   updateBuildButton();
   if (showStatus && build.stage) {
     const message = [build.stage, build.error || build.output].filter(Boolean).join(" · ");
-    if (status.textContent !== message) status.textContent = message;
+    setStatus(message, Boolean(build.error) && !build.running);
   }
-  if (!dialog.open) return;
-  const body = byID("dialog-body");
-  const text = [build.stage, build.error, build.output, build.logPath && `日志文件 ${build.logPath}`, build.log]
-    .filter(Boolean).join("\n\n") || "暂无构建记录";
-  if (body.textContent !== text) {
-    const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 16;
-    body.textContent = text;
-    if (follow) body.scrollTop = body.scrollHeight;
+  if (dialog.open) {
+    renderBuildLog(build);
+  } else if (build.error && !build.running && !buildFailureShown) {
+    buildFailureShown = true;
+    showBuildLog();
   }
 }
 
@@ -367,7 +397,7 @@ async function pollBuild() {
       const build = await window.mygo.call("Desktop.BuildStatus", dialog.open);
       displayBuild(build, !buildStarting);
     } catch (error) {
-      status.textContent = error instanceof Error ? error.message : String(error);
+      setStatus(error instanceof Error ? error.message : String(error), true);
     } finally {
       if (buildRunning || dialog.open) buildPollTimer = setTimeout(pollBuild, 750);
     }
@@ -434,12 +464,12 @@ byID("save").onclick = run(() => {
   persist(profiles.map((item) => item.id === updated.id ? updated : item), updated.id);
   drafts.delete(updated.id);
   selectProfile(updated.id);
-  status.textContent = "配置已保存";
+  setStatus("配置已保存");
 });
 byID("browse").onclick = run(async () => {
   if (!window.mygo) {
     outputField.focus();
-    status.textContent = "可输入路径，桌面应用支持打开文件夹选择器";
+    setStatus("可输入路径，桌面应用支持打开文件夹选择器");
     return;
   }
   const directory = await window.mygo.call("Desktop.ChooseOutput");
@@ -465,19 +495,15 @@ byID("export").onclick = run(() => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-byID("show-log").onclick = () => {
-  byID("dialog-title").textContent = "构建日志";
-  byID("dialog-body").textContent = "暂无构建记录";
-  dialog.showModal();
-  if (window.mygo) pollBuild();
-};
+byID("show-log").onclick = showBuildLog;
 buildButton.onclick = run(async () => {
   if (buildButton.disabled) return;
   const selectedProfile = profile;
   const plan = validate(selectedProfile);
   buildStarting = true;
+  buildFailureShown = false;
   updateBuildButton();
-  status.textContent = "";
+  setStatus("");
   try {
     if (!plan.output.trim()) {
       plan.output = await window.mygo.call("Desktop.ChooseOutput");
@@ -493,7 +519,7 @@ buildButton.onclick = run(async () => {
     const options = buildArguments(plan.version, target, disabled).slice(2);
     await window.mygo.call("Desktop.StartBuild", { version: plan.version, format: plan.format, target, output: plan.output, options });
     buildRunning = true;
-    status.textContent = "正在准备构建";
+    setStatus("正在准备构建");
     if (buildPoll) await buildPoll;
     buildRunning = true;
     pollBuild();

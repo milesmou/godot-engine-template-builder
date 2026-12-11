@@ -75,10 +75,14 @@
         <button id="browse" type="button">浏览</button>
       </div>
       <footer>
-        <button id="show-log" type="button" class="text-button">构建日志</button>
-        <span id="status" class="status" role="status"></span>
-        <button id="save" type="button">保存配置</button>
-        <button id="start-build" type="button" class="primary" disabled>开始构建</button>
+        <div class="footer-status">
+          <button id="show-log" type="button" class="text-button">构建日志</button>
+          <span id="status" class="status" role="status"></span>
+        </div>
+        <div class="footer-actions">
+          <button id="save" type="button">保存配置</button>
+          <button id="start-build" type="button" class="primary" disabled>开始构建</button>
+        </div>
       </footer>
     </main>
     <main id="empty-state" class="empty-state" hidden>

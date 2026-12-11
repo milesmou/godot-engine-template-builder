@@ -4,8 +4,10 @@ const { brotliCompressSync, constants } = require("node:zlib");
 
 const stage = process.argv[2];
 const glue = readFileSync(join(stage, "godot.js"), "utf8");
-if (!glue.includes("Engine.prototype['copyToFS'] = Engine.prototype.copyToFS;") || !glue.includes("GodotJSWrapper")) {
-  throw new Error("Godot Engine or JavaScriptBridge wrapper missing");
+const requiredGlue = ["GodotJSWrapper", "copyToFS", "godot_js_wrapper_interface_get", "godot_js_wrapper_create_cb"];
+const missingGlue = requiredGlue.filter(marker => !glue.includes(marker));
+if (missingGlue.length > 0) {
+  throw new Error(`Godot Engine or JavaScriptBridge wrapper missing: ${missingGlue.join(", ")}`);
 }
 
 const wasm = readFileSync(join(stage, "godot.wasm"));

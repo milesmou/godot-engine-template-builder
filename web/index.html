@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Godot 引擎模板构建器</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="构建配置">
+      <div class="sidebar-header">
+        <h2>构建配置</h2>
+        <div class="profile-actions">
+          <button id="new-profile" type="button">＋ 新建</button>
+          <button id="delete-profile" type="button" class="danger-text" aria-label="删除配置" disabled>删除</button>
+        </div>
+      </div>
+      <nav id="profile-list" aria-label="配置列表"></nav>
+      <div class="sidebar-actions">
+        <button id="import" type="button">导入配置</button>
+        <button id="export" type="button">导出配置</button>
+        <input id="import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </aside>
+    <main id="editor">
+      <section class="configuration" aria-label="编译设置">
+        <input id="profile-name" class="profile-name" aria-label="配置名称" maxlength="80">
+        <div class="settings">
+          <label>引擎版本 <select id="engine-version"></select></label>
+          <label>模板目标 <output class="field">Web</output></label>
+          <label>构建类型
+            <select id="build-target">
+              <option value="template_release">Release</option>
+              <option value="template_debug">Debug</option>
+            </select>
+          </label>
+        </div>
+      </section>
+      <section class="modules" aria-labelledby="module-title">
+        <div class="module-heading">
+          <h2 id="module-title">模块裁剪</h2>
+          <output id="module-count"></output>
+        </div>
+        <div class="filters">
+          <input type="search" id="search" placeholder="搜索模块" aria-label="搜索模块">
+          <label class="check"><input type="checkbox" id="trimmed">只看已裁剪</label>
+        </div>
+        <p id="unavailable-options" role="status" hidden></p>
+        <div class="module-scroll">
+          <div id="module-grid" class="module-grid"></div>
+          <p id="no-modules" hidden>没有匹配的模块</p>
+        </div>
+      </section>
+      <div id="toolchain" class="toolchain">
+        <div class="toolchain-row">
+          <div class="toolchain-summary">
+            <i class="status-dot"></i>
+            <span id="toolchain-status" role="status">正在检查编译工具</span>
+            <span id="tool-download" hidden></span>
+          </div>
+          <div class="toolchain-actions">
+            <span id="toolchain-versions">Python · SCons · Emscripten</span>
+            <button id="install-local" type="button" class="text-button" hidden>选择本地 SDK</button>
+            <button id="install-tools" type="button" disabled>安装</button>
+          </div>
+        </div>
+      </div>
+      <div class="output">
+        <label for="output-dir">输出目录</label>
+        <input id="output-dir" placeholder="选择模板输出目录">
+        <button id="browse" type="button">浏览</button>
+      </div>
+      <footer>
+        <button id="show-log" type="button" class="text-button">构建日志</button>
+        <span id="status" class="status" role="status"></span>
+        <button id="save" type="button">保存配置</button>
+        <button id="start-build" type="button" class="primary" disabled>开始构建</button>
+      </footer>
+    </main>
+    <main id="empty-state" class="empty-state" hidden>
+      <h2>暂无构建配置</h2>
+      <p>新建或导入一份配置开始。</p>
+      <p id="empty-status" role="status"></p>
+    </main>
+  </div>
+  <dialog id="build-dialog">
+    <form method="dialog" class="dialog-header">
+      <h2 id="dialog-title"></h2>
+      <button>关闭</button>
+    </form>
+    <pre id="dialog-body"></pre>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form method="dialog">
+      <h2 id="delete-title">删除配置</h2>
+      <p id="delete-description"></p>
+      <p id="delete-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button value="cancel" autofocus>取消</button>
+        <button id="confirm-delete" type="button" class="danger">删除配置</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -55,7 +55,6 @@ main { display: flex; flex-direction: column; gap: 15px; padding: 18px 24px; min
 .empty-state p { margin: 0; color: var(--muted); }
 .configuration { border-bottom: 1px solid #39434f; padding-bottom: 14px; }
 #minigame-settings { color: var(--muted); margin: 12px 0 0; font-size: .9rem; }
-.module-options .check:has(input:disabled), .module-group h3 .check:has(input:disabled) { cursor: default; }
 .danger-text { color: #f6aaa6; }
 .danger { background: #9e333b; border-color: #d57175; }
 .danger:hover { background: #b3434a; border-color: #f6aaa6; }
@@ -83,8 +82,10 @@ input.profile-name:hover { border-color: var(--border); }
 .module-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .module-group { background: #1c222b; border: 1px solid var(--border); border-radius: 8px; }
 .module-group h3 { padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--border); border-radius: 7px 7px 0 0; }
+.module-group .check:has(input:disabled) { color: #89919b; cursor: default; }
 .module-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 5px 12px; padding: 8px 13px 11px; }
 .module-options .check { min-height: 22px; }
+.module-built-in { font-size: .8rem; white-space: nowrap; }
 #no-modules, .status { color: var(--muted); }
 
 .toolchain { background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 7px 12px; color: var(--muted); }
@@ -95,7 +96,8 @@ input.profile-name:hover { border-color: var(--border); }
 .toolchain[data-installing="true"] .toolchain-actions { flex-shrink: 0; }
 .toolchain-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
 .toolchain-actions button { min-height: 30px; padding-block: 3px; }
-#tool-download { margin-inline-start: 8px; font-size: .9rem; font-variant-numeric: tabular-nums; }
+#tool-source, #tool-download { margin-inline-start: 8px; font-size: .9rem; }
+#tool-download { font-variant-numeric: tabular-nums; }
 .output { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 footer { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; margin-top: auto; padding-top: 4px; }
 .footer-status { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; }

@@ -1,4 +1,4 @@
-import { releases } from "./godot-options.js";
+import { builtInWithoutSwitch, releases } from "./godot-options.js";
 
 export const versions = Object.keys(releases);
 
@@ -87,8 +87,11 @@ export function disableArgument(key, version) {
 }
 
 export function moduleGroups(version) {
-  const available = releases[version];
-  return groups.map(([title, items]) => [title, items.filter(([key]) => available.has(key))]);
+  const switches = releases[version];
+  return groups.map(([title, items]) => [title, items.map(([key, name, description]) => {
+    const trimmable = switches.has(key);
+    return { key, name, description, trimmable, builtIn: !trimmable && builtInWithoutSwitch.has(key) };
+  })]);
 }
 
 export function buildArguments(version, target, disabled) {

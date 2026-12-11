@@ -1,5 +1,6 @@
 import { buildArguments, disableArgument, knownOptions, moduleGroups, unavailableOptions, versions } from "./catalog.js";
 const { minigame } = await fetch(new URL("./minigame.json", import.meta.url)).then(response => response.json());
+const minigameLockedModules = new Set([...minigame.disabled, "minizip"]);
 
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
@@ -25,6 +26,7 @@ const grid = byID("module-grid");
 const status = byID("status");
 const dialog = byID("build-dialog");
 const deleteDialog = byID("delete-dialog");
+const saveDialog = byID("save-dialog");
 
 let profiles = structuredClone(defaults);
 let profile;
@@ -40,6 +42,8 @@ let buildFailureShown = false;
 const installButton = byID("install-tools");
 const buildButton = byID("start-build");
 const downloadDetails = byID("tool-download");
+const downloadSource = byID("tool-source");
+const switchSourceButton = byID("switch-tool-source");
 const toolchainLabel = byID("toolchain-status");
 
 function setStatus(message, error = false) {
@@ -61,7 +65,7 @@ function validate(data) {
   }
   return {
     name: data.name.trim(), version: data.version, target: data.target, format,
-    minigameDisabled: [...new Set(minigameDisabled.filter(key => !minigame.disabled.includes(key)))],
+    minigameDisabled: [...new Set(minigameDisabled.filter(key => !minigameLockedModules.has(key)))],
     disabled: [...new Set(data.disabled)], output: typeof data.output === "string" ? data.output : "",
   };
 }
@@ -91,6 +95,7 @@ function load() {
 
 function selectProfile(id) {
   const saved = profiles.find((item) => item.id === id) ?? profiles[0];
+  if (profile && profile.id !== saved?.id) drafts.delete(profile.id);
   byID("delete-profile").disabled = !saved;
   byID("editor").hidden = !saved;
   byID("empty-state").hidden = Boolean(saved);
@@ -109,6 +114,41 @@ function selectProfile(id) {
   renderModules();
   refreshToolchain();
 }
+
+function saveProfile() {
+  const updated = { ...validate(profile), id: profile.id };
+  persist(profiles.map((item) => item.id === updated.id ? updated : item), updated.id);
+  drafts.delete(updated.id);
+}
+
+function confirmProfileLeave() {
+  if (saveDialog.open) return false;
+  if (!profile || !drafts.has(profile.id)) return true;
+  const name = profile.name.trim() || "未命名配置";
+  byID("save-description").textContent = `「${name}」有未保存的修改。`;
+  byID("save-error").hidden = true;
+  saveDialog.returnValue = "";
+  saveDialog.showModal();
+  return new Promise((resolve) => {
+    saveDialog.addEventListener("close", () => {
+      resolve(["save", "discard"].includes(saveDialog.returnValue));
+    }, { once: true });
+  });
+}
+
+saveDialog.querySelector("form").onsubmit = (event) => {
+  if (event.submitter?.value !== "save") return;
+  event.preventDefault();
+  try {
+    saveProfile();
+    renderProfiles();
+    saveDialog.close("save");
+  } catch (error) {
+    const message = byID("save-error");
+    message.textContent = `无法保存配置：${error.message}`;
+    message.hidden = false;
+  }
+};
 
 function renderBuildSettings() {
   const isMinigame = profile.format === "minigame";
@@ -168,7 +208,7 @@ function formatDownloadBytes(bytes) {
   return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 }
 
-function renderInstallProgress({ phase, tool, downloaded, total, bytesPerSecond }) {
+function renderInstallProgress({ phase, tool, downloaded, total, bytesPerSecond, source, sourceID, canSwitch }, request) {
   const labels = {
     preparing: "正在准备编译工具",
     connecting: `正在连接下载源 · ${tool}`,
@@ -179,6 +219,12 @@ function renderInstallProgress({ phase, tool, downloaded, total, bytesPerSecond 
   };
   if (!labels[phase]) return;
   if (toolchainLabel.textContent !== labels[phase]) toolchainLabel.textContent = labels[phase];
+  downloadSource.hidden = !source;
+  downloadSource.textContent = source ? `· 源 ${source}` : "";
+  request.sourceID = sourceID;
+  switchSourceButton.hidden = !source;
+  switchSourceButton.disabled = !canSwitch || request.switchingSourceID === sourceID;
+  switchSourceButton.title = canSwitch ? "切换到下一个下载源" : "没有其他可用的下载源";
   downloadDetails.hidden = phase !== "downloading";
   if (downloadDetails.hidden) return;
   const progress = total > 0
@@ -190,7 +236,7 @@ function renderInstallProgress({ phase, tool, downloaded, total, bytesPerSecond 
 async function pollInstallProgress(request) {
   try {
     const progress = await window.mygo.call("Desktop.ToolchainInstallProgress");
-    if (installRequest === request) renderInstallProgress(progress);
+    if (installRequest === request) renderInstallProgress(progress, request);
   } catch {
     // The installation request reports terminal errors independently.
   }
@@ -214,11 +260,27 @@ async function installTools() {
   } finally {
     installRequest = null;
     downloadDetails.hidden = true;
+    downloadSource.hidden = true;
+    switchSourceButton.hidden = true;
+    switchSourceButton.disabled = true;
     if (profile) await refreshToolchain();
   }
 }
 
 installButton.onclick = installTools;
+switchSourceButton.onclick = run(async () => {
+  const request = installRequest;
+  if (!request || switchSourceButton.disabled) return;
+  const sourceID = request.sourceID;
+  request.switchingSourceID = sourceID;
+  switchSourceButton.disabled = true;
+  let switched = false;
+  try {
+    switched = await window.mygo.call("Desktop.SwitchToolchainSource", sourceID);
+  } finally {
+    if (!switched) request.switchingSourceID = undefined;
+  }
+});
 
 function renderProfiles() {
   profileList.replaceChildren(...profiles.map((saved) => {
@@ -232,10 +294,11 @@ function renderProfiles() {
     const note = document.createElement("small");
     note.textContent = `${item.version} · ${item.format === "minigame" ? "Minigame" : "Web"}${drafts.has(item.id) ? " · 未保存" : ""}`;
     button.append(name, note);
-    button.onclick = () => {
+    button.onclick = run(async () => {
+      if (item.id === profile?.id || !await confirmProfileLeave()) return;
       setStatus("");
       selectProfile(item.id);
-    };
+    });
     return button;
   }));
 }
@@ -252,8 +315,10 @@ function checkbox(text, name = text) {
   const input = document.createElement("input");
   input.type = "checkbox";
   input.setAttribute("aria-label", name);
-  label.append(input, document.createTextNode(text));
-  return { label, input };
+  const caption = document.createElement("span");
+  caption.textContent = text;
+  label.append(input, caption);
+  return { label, input, caption };
 }
 
 function renderModules(focusOption) {
@@ -261,12 +326,15 @@ function renderModules(focusOption) {
   const visible = new Map();
   const isMinigame = profile.format === "minigame";
   const selected = isMinigame ? profile.minigameDisabled : profile.disabled;
-  const locked = new Set(isMinigame ? minigame.disabled : []);
-  const disabled = new Set([...selected, ...locked]);
+  const isLocked = (key) => isMinigame && minigameLockedModules.has(key);
   const groups = moduleGroups(profile.version);
-  if (isMinigame) groups.push(["设备", [["camera", "摄像头", "CameraServer 设备输入"]]]);
+  if (isMinigame) groups.push(["设备", [{
+    key: "camera", name: "摄像头", description: "CameraServer 设备输入", trimmable: false, builtIn: false,
+  }]]);
+  const isTrimmed = ({ key, trimmable }) =>
+    isLocked(key) ? minigame.disabled.includes(key) : trimmable && selected.includes(key);
   const items = groups.flatMap(([, options]) => options);
-  const trimmedCount = items.filter(([key]) => disabled.has(key)).length;
+  const trimmedCount = items.filter(isTrimmed).length;
   byID("module-count").textContent = `${items.length} 项 · 裁剪 ${trimmedCount} 项`;
   const unavailable = unavailableOptions(profile.version, selected);
   const warning = byID("unavailable-options");
@@ -274,22 +342,22 @@ function renderModules(focusOption) {
   warning.textContent = `当前版本跳过以下裁剪项，配置会保留原设置：${unavailable.join("、")}`;
   grid.replaceChildren();
   for (const [title, options] of groups) {
-    const matches = options.filter(([key, label]) =>
-      (!trimmedField.checked || disabled.has(key)) &&
-      (!query || `${title} ${label} ${key}`.toLowerCase().includes(query)));
+    const matches = options.filter((option) =>
+      (!trimmedField.checked || isTrimmed(option)) &&
+      (!query || `${title} ${option.name} ${option.key}`.toLowerCase().includes(query)));
     if (!matches.length) continue;
 
     const section = document.createElement("section");
     section.className = "module-group";
     const header = document.createElement("h3");
     const groupCheck = checkbox(title, `切换${title}中显示的模块`);
-    const editable = matches.filter(([key]) => !locked.has(key));
-    const enabledCount = editable.filter(([key]) => !disabled.has(key)).length;
+    const editable = matches.filter(({ key, trimmable }) => trimmable && !isLocked(key));
+    const enabledCount = editable.filter((option) => !isTrimmed(option)).length;
     groupCheck.input.disabled = editable.length === 0;
     groupCheck.input.checked = editable.length > 0 && enabledCount === editable.length;
     groupCheck.input.indeterminate = enabledCount > 0 && enabledCount < editable.length;
     groupCheck.input.onchange = () => {
-      for (const [key] of editable) setModule(key, groupCheck.input.checked);
+      for (const { key } of editable) setModule(key, groupCheck.input.checked);
       markChanged();
       renderModules(title);
     };
@@ -299,12 +367,30 @@ function renderModules(focusOption) {
     const list = document.createElement("div");
     list.className = "module-options";
 
-    for (const [key, name, description] of matches) {
+    for (const option of matches) {
+      const { key, name, description, trimmable, builtIn } = option;
+      const locked = isLocked(key);
+      const trimmed = isTrimmed(option);
       const item = checkbox(name);
-      item.input.disabled = locked.has(key);
-      item.label.title = [description, item.input.disabled ? "Minigame 固定关闭" : "",
-        `裁剪参数：${disableArgument(key, profile.version)}`].filter(Boolean).join("\n");
-      item.input.checked = !disabled.has(key);
+      item.input.disabled = locked || !trimmable;
+      item.input.checked = (locked || trimmable || builtIn) && !trimmed;
+      const details = [description];
+      if (locked && !trimmed) {
+        item.caption.append("（必需）");
+        details.push("Minigame 固定启用，用于读取游戏资源 ZIP");
+      } else if (locked || trimmable) {
+        if (locked) details.push("Minigame 固定关闭");
+        details.push(`裁剪参数：${disableArgument(key, profile.version)}`);
+      } else if (builtIn) {
+        const note = document.createElement("small");
+        note.className = "module-built-in";
+        note.textContent = "（内置）";
+        item.caption.append(note);
+        details.push("当前引擎版本内置，无法单独裁剪");
+      } else {
+        details.push("当前引擎版本不支持");
+      }
+      item.label.title = details.join("\n");
       item.input.onchange = () => {
         setModule(key, item.input.checked);
         markChanged();
@@ -321,17 +407,19 @@ function renderModules(focusOption) {
 }
 
 function setModule(key, enabled) {
-  if (profile.format === "minigame" && minigame.disabled.includes(key)) return;
+  if (profile.format === "minigame" && minigameLockedModules.has(key)) return;
   const field = profile.format === "minigame" ? "minigameDisabled" : "disabled";
   if (enabled) profile[field] = profile[field].filter(option => option !== key);
   else if (!profile[field].includes(key)) profile[field].push(key);
 }
 
-function addProfile(data, notice) {
+async function addProfile(data, notice) {
   const next = { ...validate(data), id: crypto.randomUUID() };
+  if (!await confirmProfileLeave()) return false;
   persist([...profiles, next], next.id);
   selectProfile(next.id);
   setStatus(notice);
+  return true;
 }
 
 function run(action) {
@@ -428,8 +516,9 @@ outputField.oninput = () => { profile.output = outputField.value; markChanged();
 searchField.oninput = () => renderModules();
 trimmedField.onchange = () => renderModules();
 
-byID("new-profile").onclick = run(() => {
-  addProfile({ ...defaults[1], name: "新建配置", version: profile?.version ?? versions[0], format: profile?.format }, "");
+byID("new-profile").onclick = run(async () => {
+  const created = await addProfile({ ...defaults[1], name: "新建配置", version: profile?.version ?? versions[0], format: profile?.format }, "");
+  if (!created) return;
   nameField.focus();
   nameField.select();
 });
@@ -460,10 +549,8 @@ byID("confirm-delete").onclick = () => {
   (profile ? profileList.querySelector("[aria-current]") : byID("new-profile")).focus();
 };
 byID("save").onclick = run(() => {
-  const updated = { ...validate(profile), id: profile.id };
-  persist(profiles.map((item) => item.id === updated.id ? updated : item), updated.id);
-  drafts.delete(updated.id);
-  selectProfile(updated.id);
+  saveProfile();
+  selectProfile(profile.id);
   setStatus("配置已保存");
 });
 byID("browse").onclick = run(async () => {
@@ -484,7 +571,7 @@ byID("import").onclick = () => fileField.click();
 fileField.onchange = run(async () => {
   const file = fileField.files[0];
   fileField.value = "";
-  if (file) addProfile(JSON.parse(await file.text()), "配置已导入");
+  if (file) await addProfile(JSON.parse(await file.text()), "配置已导入");
 });
 byID("export").onclick = run(() => {
   const { output: localOutput, ...portable } = validate(profile);
@@ -530,4 +617,5 @@ buildButton.onclick = run(async () => {
 });
 
 selectProfile(load());
+globalThis.confirmProfileLeave = confirmProfileLeave;
 if (window.mygo) pollBuild();

@@ -250,15 +250,36 @@ func extractArchive(ctx context.Context, filename, dest string, options ...strin
 func downloadTool(ctx context.Context, name string, asset toolAsset, file *os.File) error {
 	client := &http.Client{Timeout: 12 * time.Minute}
 	var err error
-	for _, source := range append(append([]string{}, asset.mirrors...), asset.url) {
+	sources := append(append([]string{}, asset.mirrors...), asset.url)
+	for index, source := range sources {
 		if err := file.Truncate(0); err != nil {
 			return err
 		}
+		parsed, parseErr := url.Parse(source)
+		if parseErr != nil {
+			err = parseErr
+			continue
+		}
+		toolInstallProgress.set("connecting", name, 0, 0)
+		sourceContext, cancel := context.WithCancelCause(ctx)
+		var switchSource context.CancelCauseFunc
+		if index+1 < len(sources) {
+			switchSource = cancel
+		}
+		toolInstallProgress.beginSource(parsed.Host, switchSource)
 		for attempt := 0; attempt < 2; attempt++ {
-			err = downloadToolAttempt(ctx, client, name, source, file)
-			if err == nil || ctx.Err() != nil {
+			err = downloadToolAttempt(sourceContext, client, name, source, file)
+			if err == nil || sourceContext.Err() != nil {
 				break
 			}
+		}
+		switched := toolInstallProgress.finishSource(sourceContext)
+		cancel(nil)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if switched {
+			continue
 		}
 		if err == nil {
 			toolInstallProgress.set("verifying", name, 0, 0)
@@ -266,9 +287,6 @@ func downloadTool(ctx context.Context, name string, asset toolAsset, file *os.Fi
 			if err == nil {
 				return nil
 			}
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
 		}
 	}
 	return err

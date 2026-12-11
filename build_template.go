@@ -85,9 +85,13 @@ func (plan *buildRequest) validate() error {
 			continue
 		}
 		switch option {
+		case "minizip=no":
+			if plan.Format == "minigame" {
+				return fmt.Errorf("Minigame 必须启用 Minizip 才能读取游戏资源 ZIP")
+			}
 		case "disable_2d=yes", "disable_3d=yes", "disable_advanced_gui=yes", "disable_physics_2d=yes",
 			"disable_physics_3d=yes", "disable_navigation_2d=yes", "disable_navigation_3d=yes", "disable_xr=yes",
-			"disable_overrides=yes", "deprecated=no", "brotli=no", "minizip=no", "module_text_server_fb_enabled=yes":
+			"disable_overrides=yes", "deprecated=no", "brotli=no", "module_text_server_fb_enabled=yes":
 		default:
 			return fmt.Errorf("无效裁剪参数 %q", option)
 		}

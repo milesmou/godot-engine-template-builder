@@ -41,7 +41,7 @@ var minigameProfile = func() minigameBuildProfile {
 }()
 
 func minigameBuildOptions() []string {
-	options := []string{"arch=wasm32", "optimize=size", "wasm_simd=no", "threads=no", "dlink_enabled=no", "javascript_eval=yes"}
+	options := []string{"arch=wasm32", "optimize=size", "wasm_simd=no", "threads=no", "dlink_enabled=no", "javascript_eval=yes", "minizip=yes"}
 	for _, module := range minigameProfile.Disabled {
 		options = append(options, "module_"+module+"_enabled=no")
 	}

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Godot 引擎模板构建器</title>
+  <link rel="icon" type="image/png" href="./icon.png">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -61,10 +62,12 @@
           <div class="toolchain-summary">
             <i class="status-dot"></i>
             <span id="toolchain-status" role="status">正在检查编译工具</span>
+            <span id="tool-source" hidden></span>
             <span id="tool-download" hidden></span>
           </div>
           <div class="toolchain-actions">
             <span id="toolchain-versions">Python · SCons · Emscripten</span>
+            <button id="switch-tool-source" type="button" hidden disabled>换源</button>
             <button id="install-tools" type="button" disabled>安装</button>
           </div>
         </div>
@@ -91,6 +94,17 @@
       <p id="empty-status" role="status"></p>
     </main>
   </div>
+  <dialog id="save-dialog" aria-labelledby="save-title" aria-describedby="save-description">
+    <form method="dialog">
+      <h2 id="save-title">保存配置？</h2>
+      <p id="save-description"></p>
+      <p id="save-error" class="danger-text" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button value="discard">放弃</button>
+        <button value="save" class="primary" autofocus>保存</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="build-dialog">
     <form method="dialog" class="dialog-header">
       <h2 id="dialog-title"></h2>

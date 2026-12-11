@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -24,6 +25,26 @@ func TestMinigameUsesReleaseAndSupportsExtraModuleCuts(t *testing.T) {
 	plan.Version = "4.9.stable"
 	if err := plan.validate(); err == nil {
 		t.Fatal("accepted a version outside the plugin support matrix")
+	}
+}
+
+func TestMinizipIsRequiredOnlyForMinigame(t *testing.T) {
+	plan := buildRequest{
+		Version: "4.6.3.stable",
+		Target:  "template_release",
+		Format:  "minigame",
+		Output:  t.TempDir(),
+		Options: []string{"minizip=no"},
+	}
+	if err := plan.validate(); err == nil {
+		t.Fatal("Minigame accepted minizip=no")
+	}
+	if !slices.Contains(minigameBuildOptions(), "minizip=yes") {
+		t.Fatal("Minigame build does not explicitly enable Minizip")
+	}
+	plan.Format = "web"
+	if err := plan.validate(); err != nil {
+		t.Fatalf("Web rejected minizip=no: %v", err)
 	}
 }
 

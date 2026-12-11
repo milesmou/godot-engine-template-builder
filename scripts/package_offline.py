@@ -181,8 +181,12 @@ def package(args):
         executable = contents / "MacOS" / "GodotTemplateBuilder"
         resources = contents / "Resources"
         executable.parent.mkdir(parents=True)
+        icon = ROOT / "assets" / "AppIcon.icns"
+        resources.mkdir()
+        shutil.copyfile(icon, resources / icon.name)
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "local.godot.templatebuilder",
+            "CFBundleIconFile": icon.name,
             "CFBundleName": "Godot Template Builder",
             "CFBundleExecutable": executable.name,
             "CFBundlePackageType": "APPL",

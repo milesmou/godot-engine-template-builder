@@ -17,6 +17,9 @@ const series46 = new Set([...shared, "regex", "disable_overrides"]);
 const series47 = new Set([...series46, "visual_shader"]);
 const series48 = new Set([...shared, "disable_overrides", "visual_shader", "disable_2d", "tilemap"]);
 
+// These features are built in on the releases without a corresponding switch.
+export const builtInWithoutSwitch = new Set(["disable_2d", "tilemap", "visual_shader", "disable_overrides", "regex"]);
+
 export const releases = {
   "4.8.stable": series48,
   "4.7.2.stable": series47,

@@ -1,4 +1,5 @@
 import { buildArguments, disableArgument, knownOptions, moduleGroups, unavailableOptions, versions } from "./catalog.js";
+const { minigame } = await fetch(new URL("./minigame.json", import.meta.url)).then(response => response.json());
 
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
@@ -14,6 +15,7 @@ const byID = (id) => document.getElementById(id);
 const drafts = new Map();
 const versionField = byID("engine-version");
 const targetField = byID("build-target");
+const exportField = byID("export-target");
 const nameField = byID("profile-name");
 const outputField = byID("output-dir");
 const searchField = byID("search");
@@ -34,19 +36,23 @@ let buildStarting = false;
 let buildPoll = null;
 let buildPollTimer;
 const installButton = byID("install-tools");
-const localInstallButton = byID("install-local");
 const buildButton = byID("start-build");
 const downloadDetails = byID("tool-download");
 const toolchainLabel = byID("toolchain-status");
 
 function validate(data) {
+  const format = data?.format ?? "web";
+  const minigameDisabled = data?.minigameDisabled ?? [];
   if (!data || typeof data.name !== "string" || !data.name.trim() || data.name.length > 80 ||
       !versions.includes(data.version) || !["template_release", "template_debug"].includes(data.target) ||
+      !["web", "minigame"].includes(format) ||
+      !Array.isArray(minigameDisabled) || !minigameDisabled.every(key => knownOptions.has(key)) ||
       !Array.isArray(data.disabled) || !data.disabled.every((key) => knownOptions.has(key))) {
     throw new Error("配置包含无效的版本、构建类型或裁剪选项");
   }
   return {
-    name: data.name.trim(), version: data.version, target: data.target,
+    name: data.name.trim(), version: data.version, target: data.target, format,
+    minigameDisabled: [...new Set(minigameDisabled.filter(key => !minigame.disabled.includes(key)))],
     disabled: [...new Set(data.disabled)], output: typeof data.output === "string" ? data.output : "",
   };
 }
@@ -84,14 +90,25 @@ function selectProfile(id) {
     renderProfiles();
     return;
   }
-  profile = drafts.get(saved.id) ?? structuredClone(saved);
+  profile = drafts.get(saved.id) ?? {
+    ...structuredClone(saved), format: saved.format ?? "web", minigameDisabled: saved.minigameDisabled?.slice() ?? [],
+  };
   nameField.value = profile.name;
-  versionField.value = profile.version;
-  targetField.value = profile.target;
+  renderBuildSettings();
   outputField.value = profile.output;
   renderProfiles();
   renderModules();
   refreshToolchain();
+}
+
+function renderBuildSettings() {
+  const isMinigame = profile.format === "minigame";
+  exportField.value = profile.format;
+  versionField.replaceChildren(...versions.map(version => new Option(version, version)));
+  versionField.value = profile.version;
+  targetField.disabled = isMinigame;
+  targetField.value = isMinigame ? "template_release" : profile.target;
+  byID("minigame-settings").hidden = !isMinigame;
 }
 
 async function refreshToolchain() {
@@ -107,7 +124,6 @@ async function refreshToolchain() {
   installButton.disabled = true;
   installButton.hidden = false;
   installButton.textContent = installRequest ? "安装中…" : "安装";
-  localInstallButton.hidden = true;
   details.textContent = "Python · SCons · Emscripten";
   details.hidden = Boolean(installRequest);
   if (installRequest) return;
@@ -127,14 +143,13 @@ async function refreshToolchain() {
     updateBuildButton();
     installButton.hidden = tools.ready;
     installButton.disabled = tools.ready;
-    localInstallButton.hidden = tools.ready;
-    if (tools.ready) details.textContent = `${tools.python} · SCons ${tools.scons} · Emscripten ${tools.emscripten}`;
+    const requiredSDK = `Emscripten ${tools.emscripten}`;
+    details.textContent = tools.ready ? `${tools.python} · SCons ${tools.scons} · ${requiredSDK}` : `需要 ${requiredSDK}`;
   } catch (error) {
     if (request !== toolchainCheck) return;
     label.textContent = "无法检查编译工具";
     panel.title = error instanceof Error ? error.message : String(error);
     installButton.disabled = false;
-    localInstallButton.hidden = false;
   }
 }
 
@@ -173,17 +188,16 @@ async function pollInstallProgress(request) {
   if (installRequest === request) setTimeout(() => pollInstallProgress(request), 400);
 }
 
-async function installTools(local) {
+async function installTools() {
   if (installRequest || !profile || !window.mygo) return;
   const version = profile.version;
   const request = {};
   installRequest = request;
   status.textContent = "";
-  toolchainLabel.textContent = local ? "请选择 SDK 压缩包" : "正在准备编译工具";
+  toolchainLabel.textContent = "正在准备编译工具";
   refreshToolchain();
   try {
-    const method = local ? "Desktop.InstallLocalToolchain" : "Desktop.InstallToolchain";
-    const installation = window.mygo.call(method, version);
+    const installation = window.mygo.call("Desktop.InstallToolchain", version);
     pollInstallProgress(request);
     await installation;
   } catch (error) {
@@ -195,8 +209,7 @@ async function installTools(local) {
   }
 }
 
-installButton.onclick = () => installTools(false);
-localInstallButton.onclick = () => installTools(true);
+installButton.onclick = installTools;
 
 function renderProfiles() {
   profileList.replaceChildren(...profiles.map((saved) => {
@@ -208,7 +221,7 @@ function renderProfiles() {
     const name = document.createElement("strong");
     name.textContent = item.name.trim() || "未命名配置";
     const note = document.createElement("small");
-    note.textContent = `${item.version} · Web${drafts.has(item.id) ? " · 未保存" : ""}`;
+    note.textContent = `${item.version} · ${item.format === "minigame" ? "Minigame" : "Web"}${drafts.has(item.id) ? " · 未保存" : ""}`;
     button.append(name, note);
     button.onclick = () => {
       status.textContent = "";
@@ -237,12 +250,16 @@ function checkbox(text, name = text) {
 function renderModules(focusOption) {
   const query = searchField.value.trim().toLowerCase();
   const visible = new Map();
-  const disabled = new Set(profile.disabled);
+  const isMinigame = profile.format === "minigame";
+  const selected = isMinigame ? profile.minigameDisabled : profile.disabled;
+  const locked = new Set(isMinigame ? minigame.disabled : []);
+  const disabled = new Set([...selected, ...locked]);
   const groups = moduleGroups(profile.version);
+  if (isMinigame) groups.push(["设备", [["camera", "摄像头", "CameraServer 设备输入"]]]);
   const items = groups.flatMap(([, options]) => options);
   const trimmedCount = items.filter(([key]) => disabled.has(key)).length;
   byID("module-count").textContent = `${items.length} 项 · 裁剪 ${trimmedCount} 项`;
-  const unavailable = unavailableOptions(profile.version, profile.disabled);
+  const unavailable = unavailableOptions(profile.version, selected);
   const warning = byID("unavailable-options");
   warning.hidden = unavailable.length === 0;
   warning.textContent = `当前版本跳过以下裁剪项，配置会保留原设置：${unavailable.join("、")}`;
@@ -257,11 +274,13 @@ function renderModules(focusOption) {
     section.className = "module-group";
     const header = document.createElement("h3");
     const groupCheck = checkbox(title, `切换${title}中显示的模块`);
-    const enabledCount = matches.filter(([key]) => !disabled.has(key)).length;
-    groupCheck.input.checked = enabledCount === matches.length;
-    groupCheck.input.indeterminate = enabledCount > 0 && enabledCount < matches.length;
+    const editable = matches.filter(([key]) => !locked.has(key));
+    const enabledCount = editable.filter(([key]) => !disabled.has(key)).length;
+    groupCheck.input.disabled = editable.length === 0;
+    groupCheck.input.checked = editable.length > 0 && enabledCount === editable.length;
+    groupCheck.input.indeterminate = enabledCount > 0 && enabledCount < editable.length;
     groupCheck.input.onchange = () => {
-      for (const [key] of matches) setModule(key, groupCheck.input.checked);
+      for (const [key] of editable) setModule(key, groupCheck.input.checked);
       markChanged();
       renderModules(title);
     };
@@ -273,7 +292,9 @@ function renderModules(focusOption) {
 
     for (const [key, name, description] of matches) {
       const item = checkbox(name);
-      item.label.title = `${description}\n裁剪参数：${disableArgument(key, profile.version)}`;
+      item.input.disabled = locked.has(key);
+      item.label.title = [description, item.input.disabled ? "Minigame 固定关闭" : "",
+        `裁剪参数：${disableArgument(key, profile.version)}`].filter(Boolean).join("\n");
       item.input.checked = !disabled.has(key);
       item.input.onchange = () => {
         setModule(key, item.input.checked);
@@ -291,8 +312,10 @@ function renderModules(focusOption) {
 }
 
 function setModule(key, enabled) {
-  if (enabled) profile.disabled = profile.disabled.filter((option) => option !== key);
-  else if (!profile.disabled.includes(key)) profile.disabled.push(key);
+  if (profile.format === "minigame" && minigame.disabled.includes(key)) return;
+  const field = profile.format === "minigame" ? "minigameDisabled" : "disabled";
+  if (enabled) profile[field] = profile[field].filter(option => option !== key);
+  else if (!profile[field].includes(key)) profile[field].push(key);
 }
 
 function addProfile(data, notice) {
@@ -356,8 +379,14 @@ async function pollBuild() {
   }
 }
 
-for (const version of versions) versionField.add(new Option(version, version));
 nameField.oninput = () => { profile.name = nameField.value; markChanged(); };
+exportField.onchange = () => {
+  profile.format = exportField.value;
+  renderBuildSettings();
+  markChanged();
+  renderModules();
+  refreshToolchain();
+};
 versionField.onchange = () => {
   profile.version = versionField.value;
   markChanged();
@@ -370,7 +399,7 @@ searchField.oninput = () => renderModules();
 trimmedField.onchange = () => renderModules();
 
 byID("new-profile").onclick = run(() => {
-  addProfile({ ...defaults[1], name: "新建配置", version: profile?.version ?? versions[0] }, "");
+  addProfile({ ...defaults[1], name: "新建配置", version: profile?.version ?? versions[0], format: profile?.format }, "");
   nameField.focus();
   nameField.select();
 });
@@ -459,8 +488,10 @@ buildButton.onclick = run(async () => {
         markChanged();
       }
     }
-    const options = buildArguments(plan.version, plan.target, plan.disabled).slice(2);
-    await window.mygo.call("Desktop.StartBuild", { version: plan.version, target: plan.target, output: plan.output, options });
+    const target = plan.format === "minigame" ? "template_release" : plan.target;
+    const disabled = plan.format === "minigame" ? plan.minigameDisabled : plan.disabled;
+    const options = buildArguments(plan.version, target, disabled).slice(2);
+    await window.mygo.call("Desktop.StartBuild", { version: plan.version, format: plan.format, target, output: plan.output, options });
     buildRunning = true;
     status.textContent = "正在准备构建";
     if (buildPoll) await buildPoll;

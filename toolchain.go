@@ -31,6 +31,7 @@ type toolchainStatus struct {
 }
 
 func emscriptenVersion(godotVersion string) string {
+	// Match the EM_VERSION in Godot's Web build workflow for each release.
 	if strings.HasPrefix(godotVersion, "4.8.") {
 		return "6.0.12"
 	}

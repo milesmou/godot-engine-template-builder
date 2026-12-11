@@ -29,7 +29,9 @@
         <input id="profile-name" class="profile-name" aria-label="配置名称" maxlength="80">
         <div class="settings">
           <label>引擎版本 <select id="engine-version"></select></label>
-          <label>模板目标 <output class="field">Web</output></label>
+          <label>模板目标
+            <select id="export-target"><option value="web">Web</option><option value="minigame">Minigame</option></select>
+          </label>
           <label>构建类型
             <select id="build-target">
               <option value="template_release">Release</option>
@@ -37,6 +39,7 @@
             </select>
           </label>
         </div>
+        <p id="minigame-settings" hidden>Release · 单线程 · 关闭 SIMD 和 Wasm 异常 · 保留 JavaScriptBridge</p>
       </section>
       <section class="modules" aria-labelledby="module-title">
         <div class="module-heading">
@@ -62,7 +65,6 @@
           </div>
           <div class="toolchain-actions">
             <span id="toolchain-versions">Python · SCons · Emscripten</span>
-            <button id="install-local" type="button" class="text-button" hidden>选择本地 SDK</button>
             <button id="install-tools" type="button" disabled>安装</button>
           </div>
         </div>

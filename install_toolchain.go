@@ -15,8 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/egoist/mygo"
 )
 
 const emscriptenAssets = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/"
@@ -42,7 +40,6 @@ type toolAsset struct {
 type toolAssets struct {
 	python, scons, node, compiler toolAsset
 	nodeFolder                    string
-	localCompiler                 string
 }
 
 func assetsForSDK(version string) (toolAssets, error) {
@@ -112,27 +109,6 @@ func assetsForSDK(version string) (toolAssets, error) {
 var installToolchainLock sync.Mutex
 
 func (desktop *Desktop) InstallToolchain(ctx context.Context, godotVersion string) error {
-	return desktop.installToolchain(ctx, godotVersion, "")
-}
-
-func (desktop *Desktop) InstallLocalToolchain(ctx context.Context, godotVersion string) error {
-	version := emscriptenVersion(godotVersion)
-	assets, err := assetsForSDK(version)
-	if err != nil {
-		return err
-	}
-	name := filepath.Base(assets.compiler.url)
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent: mygo.CallerWindow(ctx),
-		Title:  "选择 Emscripten " + version + " 官方压缩包 " + name,
-	})
-	if err != nil || len(paths) == 0 {
-		return err
-	}
-	return desktop.installToolchain(ctx, godotVersion, paths[0])
-}
-
-func (desktop *Desktop) installToolchain(ctx context.Context, godotVersion, localCompiler string) error {
 	if !installToolchainLock.TryLock() {
 		return fmt.Errorf("已有编译工具安装任务在运行")
 	}
@@ -148,7 +124,6 @@ func (desktop *Desktop) installToolchain(ctx context.Context, godotVersion, loca
 	if err != nil {
 		return err
 	}
-	assets.localCompiler = localCompiler
 	if desktop.CheckToolchain(ctx, godotVersion).Ready {
 		return nil
 	}
@@ -213,15 +188,9 @@ func installTools(ctx context.Context, root, cache, version string, assets toolA
 			return err
 		}
 	}
-	var unpackErr error
 	compilerName := "Emscripten " + version
-	if assets.localCompiler != "" {
-		unpackErr = verifyAndExtract(ctx, compilerName, assets.localCompiler, assets.compiler.sha256, staged.sdk, "--exclude", "install/emscripten/test")
-	} else {
-		unpackErr = unpackTool(ctx, compilerName, assets.compiler, staged.sdk, "--exclude", "install/emscripten/test")
-	}
-	if unpackErr != nil {
-		return fmt.Errorf("安装 Emscripten %s：%w", version, unpackErr)
+	if err := unpackTool(ctx, compilerName, assets.compiler, staged.sdk, "--exclude", "install/emscripten/test"); err != nil {
+		return fmt.Errorf("安装 Emscripten %s：%w", version, err)
 	}
 	if err := os.Rename(filepath.Join(staged.sdk, "install"), filepath.Join(staged.sdk, "upstream")); err != nil {
 		return err
@@ -265,24 +234,8 @@ func unpackTool(ctx context.Context, name string, asset toolAsset, dest string, 
 	if closeErr != nil {
 		return closeErr
 	}
-	return verifyAndExtract(ctx, name, archive.Name(), "", dest, options...)
-}
-
-func verifyAndExtract(ctx context.Context, name, filename, expected, dest string, options ...string) error {
-	if expected != "" {
-		toolInstallProgress.set("verifying", name, 0, 0)
-		file, err := os.Open(filename)
-		if err != nil {
-			return err
-		}
-		err = verifyArchive(file, expected)
-		_ = file.Close()
-		if err != nil {
-			return err
-		}
-	}
 	toolInstallProgress.set("extracting", name, 0, 0)
-	return extractArchive(ctx, filename, dest, options...)
+	return extractArchive(ctx, archive.Name(), dest, options...)
 }
 
 func extractArchive(ctx context.Context, filename, dest string, options ...string) error {

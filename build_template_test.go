@@ -7,6 +7,60 @@ import (
 	"testing"
 )
 
+func TestMinigameUsesReleaseAndSupportsExtraModuleCuts(t *testing.T) {
+	plan := buildRequest{Version: "4.6.3.stable", Target: "template_release", Format: "minigame", Output: t.TempDir()}
+	if err := plan.validate(); err != nil {
+		t.Fatal(err)
+	}
+	plan.Options = []string{"disable_3d=yes"}
+	if err := plan.validate(); err != nil {
+		t.Fatal(err)
+	}
+	plan.Options = nil
+	plan.Version = "4.8.stable"
+	if err := plan.validate(); err != nil {
+		t.Fatal(err)
+	}
+	plan.Version = "4.9.stable"
+	if err := plan.validate(); err == nil {
+		t.Fatal("accepted a version outside the plugin support matrix")
+	}
+}
+
+func TestMinigameManifestVersionIncludesPatch(t *testing.T) {
+	for input, expected := range map[string]string{
+		"4.8.stable": "4.8.0.stable", "4.6.3.stable": "4.6.3.stable",
+	} {
+		if actual := minigameManifestVersion(input); actual != expected {
+			t.Errorf("%s: got %s, want %s", input, actual, expected)
+		}
+	}
+}
+
+func TestMinigameLongjmpPatchIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	web := filepath.Join(root, "platform", "web")
+	if err := os.MkdirAll(web, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(web, "detect.py")
+	if err := os.WriteFile(path, []byte("flag = \"SUPPORT_LONGJMP='wasm'\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := patchMinigameSource(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(result) != "flag = \"SUPPORT_LONGJMP='emscripten'\"\n" {
+		t.Fatalf("unexpected patch: %q", result)
+	}
+}
+
 func TestBuildPlanRejectsUnsupportedInputs(t *testing.T) {
 	for _, plan := range []buildRequest{
 		{Version: "4.8.stable", Target: "editor", Output: t.TempDir()},

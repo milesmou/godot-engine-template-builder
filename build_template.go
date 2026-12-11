@@ -24,6 +24,7 @@ import (
 type buildRequest struct {
 	Version string   `json:"version"`
 	Target  string   `json:"target"`
+	Format  string   `json:"format"`
 	Output  string   `json:"output"`
 	Options []string `json:"options"`
 }
@@ -48,6 +49,21 @@ var supportedGodotVersion = regexp.MustCompile(`^4\.(5(\.[12])?|6(\.[123])?|7(\.
 var moduleBuildOption = regexp.MustCompile(`^module_[a-z0-9_]+_enabled=no$`)
 
 func (plan *buildRequest) validate() error {
+	if plan.Format == "" {
+		plan.Format = "web"
+	}
+	switch plan.Format {
+	case "web":
+	case "minigame":
+		if _, ok := minigameProfile.Versions[plan.Version]; !ok {
+			return fmt.Errorf("当前 Godot 版本没有 Minigame 模板配置")
+		}
+		if plan.Target != "template_release" {
+			return fmt.Errorf("Minigame 仅支持 Release 构建")
+		}
+	default:
+		return fmt.Errorf("不支持的模板目标")
+	}
 	if !supportedGodotVersion.MatchString(plan.Version) {
 		return fmt.Errorf("不支持的 Godot 版本")
 	}
@@ -98,7 +114,7 @@ func (*Desktop) StartBuild(plan buildRequest) error {
 	if err != nil {
 		return err
 	}
-	logFile, err := os.CreateTemp(logs, "web-*.log")
+	logFile, err := os.CreateTemp(logs, plan.Format+"-*.log")
 	if err != nil {
 		return err
 	}
@@ -183,8 +199,18 @@ func (build *templateBuild) execute(ctx context.Context, plan buildRequest, root
 	if err != nil {
 		return "", err
 	}
-	build.stage(log, "正在编译 Web 模板")
+	label := "Web"
+	if plan.Format == "minigame" {
+		label = "Minigame"
+		if err := patchMinigameSource(source); err != nil {
+			return "", err
+		}
+	}
+	build.stage(log, "正在编译 "+label+" 模板")
 	args := append([]string{"platform=web", "target=" + plan.Target}, plan.Options...)
+	if plan.Format == "minigame" {
+		args = append(args, minigameBuildOptions()...)
+	}
 	args = append(args, "-j"+strconv.Itoa(min(max(runtime.NumCPU()-1, 1), 8)))
 	fmt.Fprintln(log, "scons", strings.Join(args, " "))
 	if err := compileWeb(ctx, tools, source, args, log); err != nil {
@@ -192,6 +218,9 @@ func (build *templateBuild) execute(ctx context.Context, plan buildRequest, root
 	}
 	build.stage(log, "正在检查并输出模板")
 	bundle := filepath.Join(source, "bin", "godot.web."+plan.Target+".wasm32.zip")
+	if plan.Format == "minigame" {
+		return packageMinigame(ctx, tools, source, plan, log)
+	}
 	if err := validateWebTemplate(bundle); err != nil {
 		return "", err
 	}
@@ -200,7 +229,16 @@ func (build *templateBuild) execute(ctx context.Context, plan buildRequest, root
 
 func (build *templateBuild) prepareSource(ctx context.Context, cache string, plan buildRequest, log io.Writer) (string, error) {
 	buildRoot := filepath.Join(cache, "web-builds")
-	key := sha256.Sum256([]byte(strings.Join(append([]string{plan.Version, plan.Target, emscriptenVersion(plan.Version)}, plan.Options...), "\n")))
+	identity := strings.TrimSuffix(plan.Version, ".stable") + "-stable"
+	if plan.Format == "minigame" {
+		identity = minigameProfile.Versions[plan.Version].Commit
+	}
+	keyParts := []string{plan.Version, plan.Target, emscriptenVersion(plan.Version)}
+	if plan.Format == "minigame" {
+		keyParts = append(keyParts, plan.Format, identity)
+		keyParts = append(keyParts, minigameBuildOptions()...)
+	}
+	key := sha256.Sum256([]byte(strings.Join(append(keyParts, plan.Options...), "\n")))
 	destination := filepath.Join(buildRoot, fmt.Sprintf("%s-%x", plan.Version, key[:8]))
 	if info, err := os.Stat(filepath.Join(destination, "SConstruct")); err == nil && info.Mode().IsRegular() {
 		build.stage(log, "正在使用缓存源码")
@@ -214,8 +252,7 @@ func (build *templateBuild) prepareSource(ctx context.Context, cache string, pla
 		return "", err
 	}
 	defer os.RemoveAll(stage)
-	tag := strings.TrimSuffix(plan.Version, ".stable") + "-stable"
-	archive, err := godotSourceArchive(ctx, cache, tag, func() {
+	archive, err := godotSourceArchive(ctx, cache, identity, func() {
 		build.stage(log, "正在下载 Godot "+plan.Version+" 源码")
 	})
 	if err != nil {
@@ -225,7 +262,7 @@ func (build *templateBuild) prepareSource(ctx context.Context, cache string, pla
 	if err := extractArchive(ctx, archive, stage); err != nil {
 		return "", fmt.Errorf("解压 Godot 源码失败：%w", err)
 	}
-	extracted := filepath.Join(stage, "godot-"+tag)
+	extracted := filepath.Join(stage, "godot-"+identity)
 	if _, err := os.Stat(filepath.Join(extracted, "SConstruct")); err != nil {
 		return "", fmt.Errorf("下载的 Godot 源码缺少 SConstruct：%w", err)
 	}
@@ -245,7 +282,11 @@ func godotSourceArchive(ctx context.Context, cache, tag string, onDownload func(
 		return "", err
 	}
 	onDownload()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://codeload.github.com/godotengine/godot/tar.gz/refs/tags/"+tag, nil)
+	ref := tag
+	if strings.HasSuffix(tag, "-stable") {
+		ref = "refs/tags/" + tag
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://codeload.github.com/godotengine/godot/tar.gz/"+ref, nil)
 	if err != nil {
 		return "", err
 	}
@@ -331,7 +372,11 @@ func validateWebTemplate(path string) error {
 
 func publishWebTemplate(source string, plan buildRequest) (string, error) {
 	target := strings.TrimPrefix(plan.Target, "template_")
-	dest, err := os.MkdirTemp(plan.Output, "Godot-"+plan.Version+"-web-"+target+"-")
+	return publishTemplate(source, plan.Output, "Godot-"+plan.Version+"-web-"+target+"-", "web_"+target+".zip")
+}
+
+func publishTemplate(source, output, prefix, filename string) (string, error) {
+	dest, err := os.MkdirTemp(output, prefix)
 	if err != nil {
 		return "", err
 	}
@@ -354,7 +399,7 @@ func publishWebTemplate(source string, plan buildRequest) (string, error) {
 	if closeErr != nil {
 		return "", closeErr
 	}
-	result := filepath.Join(dest, "web_"+target+".zip")
+	result := filepath.Join(dest, filename)
 	if err := os.Rename(file.Name(), result); err != nil {
 		return "", err
 	}

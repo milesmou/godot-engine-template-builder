@@ -54,6 +54,8 @@ main { display: flex; flex-direction: column; gap: 15px; padding: 18px 24px; min
 .empty-state { justify-content: center; align-items: center; gap: 4px; }
 .empty-state p { margin: 0; color: var(--muted); }
 .configuration { border-bottom: 1px solid #39434f; padding-bottom: 14px; }
+#minigame-settings { color: var(--muted); margin: 12px 0 0; font-size: .9rem; }
+.module-options .check:has(input:disabled), .module-group h3 .check:has(input:disabled) { cursor: default; }
 .danger-text { color: #f6aaa6; }
 .danger { background: #9e333b; border-color: #d57175; }
 .danger:hover { background: #b3434a; border-color: #f6aaa6; }

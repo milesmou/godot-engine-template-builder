@@ -111,7 +111,7 @@ input.profile-name:hover { border-color: var(--border); }
 .toolchain-actions button { min-height: 30px; padding-block: 3px; }
 #tool-source, #tool-download { margin-inline-start: 8px; font-size: .9rem; }
 #tool-download { font-variant-numeric: tabular-nums; }
-.output { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.output { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; }
 footer { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; margin-top: auto; padding-top: 4px; }
 .footer-status { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; }
 .footer-status button { flex: 0 0 auto; }

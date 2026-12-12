@@ -21,6 +21,17 @@ import (
 	"github.com/egoist/mygo"
 )
 
+func checkedOutputDir(path string) (string, error) {
+	path = filepath.Clean(strings.TrimSpace(path))
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("请选择输出目录")
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("输出目录不存在")
+	}
+	return path, nil
+}
+
 type buildRequest struct {
 	SDKPath string   `json:"emsdkPath"`
 	SDK     string   `json:"-"`
@@ -78,13 +89,11 @@ func (plan *buildRequest) validate() error {
 	if plan.Target != "template_release" && plan.Target != "template_debug" {
 		return fmt.Errorf("不支持的构建类型")
 	}
-	plan.Output = filepath.Clean(strings.TrimSpace(plan.Output))
-	if !filepath.IsAbs(plan.Output) {
-		return fmt.Errorf("请选择输出目录")
+	output, err := checkedOutputDir(plan.Output)
+	if err != nil {
+		return err
 	}
-	if info, err := os.Stat(plan.Output); err != nil || !info.IsDir() {
-		return fmt.Errorf("输出目录不存在")
-	}
+	plan.Output = output
 	if len(plan.Options) > 100 {
 		return fmt.Errorf("裁剪选项过多")
 	}

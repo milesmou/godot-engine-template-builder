@@ -27,6 +27,14 @@ func (*Desktop) ChooseOutput(ctx context.Context) (string, error) {
 	return paths[0], nil
 }
 
+func (*Desktop) OpenOutput(path string) error {
+	dir, err := checkedOutputDir(path)
+	if err != nil {
+		return err
+	}
+	return mygo.Shell.OpenPath(dir)
+}
+
 func watchProfileClose(window *mygo.Window) {
 	// The window and quit handlers share this state on the UI thread.
 	var pending, approved bool

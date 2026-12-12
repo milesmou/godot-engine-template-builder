@@ -671,6 +671,19 @@ byID("browse").onclick = run(async () => {
     markChanged();
   }
 });
+byID("open-output").onclick = run(async () => {
+  const directory = outputField.value.trim();
+  if (!directory) {
+    outputField.focus();
+    setStatus("请先选择输出目录");
+    return;
+  }
+  if (!window.mygo) {
+    setStatus("请在桌面应用中打开输出目录");
+    return;
+  }
+  await window.mygo.call("Desktop.OpenOutput", directory);
+});
 const fileField = byID("import-file");
 byID("import").onclick = () => fileField.click();
 fileField.onchange = run(async () => {

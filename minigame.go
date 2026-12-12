@@ -104,7 +104,7 @@ func packageMinigame(ctx context.Context, tools bundledToolchain, source string,
 		return "", fmt.Errorf("Minigame 桥接验证或 Brotli 压缩失败：%w", err)
 	}
 	spec := minigameProfile.Versions[plan.Version]
-	sdkVersion := emscriptenVersion(plan.Version)
+	sdkVersion := plan.SDK
 	manifestVersion := minigameManifestVersion(plan.Version)
 	type artifact struct {
 		SHA256 string `json:"sha256"`

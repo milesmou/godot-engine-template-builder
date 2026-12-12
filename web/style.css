@@ -42,8 +42,21 @@ h2, h3 { font-size: 1rem; margin: 0; }
 .sidebar-header { flex-wrap: wrap; gap: 8px; }
 .profile-actions { display: flex; gap: 6px; white-space: nowrap; }
 .profile-actions button { padding-inline: 8px; }
-.sidebar-actions { margin-top: auto; flex-wrap: wrap; justify-content: start; }
-.sidebar-actions button { padding-inline: 9px; }
+.sidebar-actions { margin-top: auto; flex-wrap: wrap; gap: 6px; }
+.sidebar-actions button { flex: 1 0 auto; padding-inline: 4px; white-space: nowrap; font-size: 14px; }
+#sdk-dialog { width: min(820px, 94%); }
+#sdk-dialog h2 { font-size: 18px; }
+#sdk-dialog h2 + p { color: var(--muted); font-size: 14px; margin: 6px 0 14px; }
+#sdk-list { max-height: 60dvh; overflow-y: auto; }
+#sdk-list > div { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 5px 8px; border-bottom: 1px solid #35404c; }
+#sdk-list label { font-weight: 600; }
+#sdk-list input, #sdk-list button { min-width: 0; text-overflow: ellipsis; min-height: 32px; padding-block: 3px; color: #e9edf4; }
+#sdk-error, #toolchain-versions { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  #sdk-list > div { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; }
+  #sdk-list label { grid-column: 1 / -1; }
+}
+#sdk-reset { margin-right: auto; }
 #profile-list { display: grid; gap: 5px; overflow-y: auto; }
 .profile-row { display: grid; text-align: left; gap: 2px; min-width: 0; background: transparent; border-color: transparent; padding: 10px 12px; }
 .profile-row[aria-current] { background: #223750; border-color: #5ca9f0; }

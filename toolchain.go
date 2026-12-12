@@ -23,11 +23,16 @@ type bundledToolchain struct {
 }
 
 type toolchainStatus struct {
+	InvalidSDK bool   `json:"invalidSDK"`
 	Ready      bool   `json:"ready"`
 	Python     string `json:"python"`
 	SCons      string `json:"scons"`
 	Emscripten string `json:"emscripten"`
 	Detail     string `json:"detail"`
+}
+
+func supportedSDK(version string) bool {
+	return version == "4.0.11" || version == "6.0.12"
 }
 
 func emscriptenVersion(godotVersion string) string {
@@ -64,7 +69,7 @@ func (tools bundledToolchain) emscriptenConfig() (string, error) {
 		return "", err
 	}
 	upstream := filepath.Join(tools.sdk, "upstream")
-	// Use the shipped compiler and Node even when an SDK is already active on the machine.
+	// Use the selected compiler and Node even when an SDK is already active on the machine.
 	config := "LLVM_ROOT = " + strconv.Quote(filepath.ToSlash(filepath.Join(upstream, "bin"))) + "\n" +
 		"BINARYEN_ROOT = " + strconv.Quote(filepath.ToSlash(upstream)) + "\n" +
 		"NODE_JS = [" + strconv.Quote(filepath.ToSlash(tools.node)) + "]\n"
@@ -108,15 +113,24 @@ func cleanToolEnvironment(extra ...string) []string {
 	return append(environment, extra...)
 }
 
-func (*Desktop) CheckToolchain(ctx context.Context, godotVersion string) toolchainStatus {
-	version := emscriptenVersion(godotVersion)
+func (*Desktop) CheckToolchain(ctx context.Context, version, path string) toolchainStatus {
 	status := toolchainStatus{Emscripten: version}
 	root, cache, err := toolchainDirectories()
 	if err != nil {
 		status.Detail = err.Error()
 		return status
 	}
-	return checkToolchain(ctx, toolchainPaths(root, cache, version), version)
+	tools, err := resolveTools(root, cache, version, path)
+	if err != nil {
+		status.Detail = err.Error()
+		status.InvalidSDK = true
+		return status
+	}
+	status = checkToolchain(ctx, tools, version)
+	if path != "" && !status.Ready && status.SCons != "" {
+		status.InvalidSDK = true
+	}
+	return status
 }
 
 func toolchainDirectories() (string, string, error) {

@@ -22,6 +22,8 @@ import (
 )
 
 type buildRequest struct {
+	SDKPath string   `json:"emsdkPath"`
+	SDK     string   `json:"-"`
 	Version string   `json:"version"`
 	Target  string   `json:"target"`
 	Format  string   `json:"format"`
@@ -66,6 +68,12 @@ func (plan *buildRequest) validate() error {
 	}
 	if !supportedGodotVersion.MatchString(plan.Version) {
 		return fmt.Errorf("不支持的 Godot 版本")
+	}
+	plan.SDK = emscriptenVersion(plan.Version)
+	if plan.SDKPath != "" {
+		if _, err := resolveTools("", "", plan.SDK, plan.SDKPath); err != nil {
+			return err
+		}
 	}
 	if plan.Target != "template_release" && plan.Target != "template_debug" {
 		return fmt.Errorf("不支持的构建类型")
@@ -194,8 +202,13 @@ func (build *templateBuild) stage(log io.Writer, stage string) {
 }
 
 func (build *templateBuild) execute(ctx context.Context, plan buildRequest, root, cache string, log io.Writer) (string, error) {
-	version := emscriptenVersion(plan.Version)
-	tools := toolchainPaths(root, cache, version)
+	version := plan.SDK
+	fmt.Fprintln(log, "Godot", plan.Version, "· emsdk", version)
+	tools, err := resolveTools(root, cache, version, plan.SDKPath)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintln(log, "emsdk:", tools.sdk)
 	if status := checkToolchain(ctx, tools, version); !status.Ready {
 		return "", fmt.Errorf("请先安装当前版本的编译工具：%s", status.Detail)
 	}
@@ -237,7 +250,10 @@ func (build *templateBuild) prepareSource(ctx context.Context, cache string, pla
 	if plan.Format == "minigame" {
 		identity = minigameProfile.Versions[plan.Version].Commit
 	}
-	keyParts := []string{plan.Version, plan.Target, emscriptenVersion(plan.Version)}
+	keyParts := []string{plan.Version, plan.Target, plan.SDK}
+	if plan.SDKPath != "" {
+		keyParts = append(keyParts, plan.SDKPath)
+	}
 	if plan.Format == "minigame" {
 		keyParts = append(keyParts, plan.Format, identity)
 		keyParts = append(keyParts, minigameBuildOptions()...)
@@ -290,28 +306,35 @@ func godotSourceArchive(ctx context.Context, cache, tag string, onDownload func(
 	if strings.HasSuffix(tag, "-stable") {
 		ref = "refs/tags/" + tag
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://codeload.github.com/godotengine/godot/tar.gz/"+ref, nil)
-	if err != nil {
-		return "", err
-	}
 	client := http.Client{Timeout: 10 * time.Minute}
-	response, err := client.Do(request)
-	if err != nil {
-		return "", fmt.Errorf("下载 Godot 源码失败：%w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载 Godot 源码失败（HTTP %d）", response.StatusCode)
-	}
 	file, err := os.CreateTemp(directory, ".download-")
 	if err != nil {
 		return "", err
 	}
 	defer os.Remove(file.Name())
-	_, copyErr := io.Copy(file, response.Body)
+	sourceURL := "https://codeload.github.com/godotengine/godot/tar.gz/" + ref
+	var downloadErr error
+	for _, source := range downloadCandidates(sourceURL, []string{"https://gh-proxy.com/" + sourceURL}) {
+		if err := file.Truncate(0); err != nil {
+			file.Close()
+			return "", err
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			file.Close()
+			return "", err
+		}
+		downloadErr = downloadSourceArchive(ctx, client, source, file)
+		if downloadErr == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			file.Close()
+			return "", ctx.Err()
+		}
+	}
 	closeErr := file.Close()
-	if copyErr != nil {
-		return "", copyErr
+	if downloadErr != nil {
+		return "", fmt.Errorf("下载 Godot 源码失败：%w", downloadErr)
 	}
 	if closeErr != nil {
 		return "", closeErr
@@ -320,6 +343,23 @@ func godotSourceArchive(ctx context.Context, cache, tag string, onDownload func(
 		return "", err
 	}
 	return archive, nil
+}
+
+func downloadSourceArchive(ctx context.Context, client http.Client, source string, file *os.File) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", response.StatusCode)
+	}
+	_, err = io.Copy(file, response.Body)
+	return err
 }
 
 func compileWeb(ctx context.Context, tools bundledToolchain, source string, args []string, log io.Writer) error {

@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from urllib.parse import urlparse
 from urllib.request import urlopen
 import zipfile
 
@@ -23,10 +24,25 @@ PYTHON = "3.14.10"
 PYTHON_BUILD = "20261026"
 SCONS_URL = "https://files.pythonhosted.org/packages/ce/bf/931fb9fbb87234c32b8b1b1c15fba23472a10777c12043336675633809a7/scons-4.10.1-py3-none-any.whl"
 SCONS_SHA = "bd9d1c52f908d874eba92a8c0c0a8dcf2ed9f3b88ab956d0fce1da479c4e7126"
+PYTHON_RELEASE_PATH = "/astral-sh/python-build-standalone/releases/download/"
 SDK_RELEASES = {
     "4.0.11": ("7033fec38817ec01909b044ea0193ddd5057255c", "22.16.0"),
     "6.0.12": ("6e9f6885cb17a3d6c8fd488a5cff730f50aba61d", "24.19.0"),
 }
+
+
+def download_candidates(url):
+    parsed = urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname == "github.com" and PYTHON_RELEASE_PATH in parsed.path:
+        path = parsed.path.split(PYTHON_RELEASE_PATH, 1)[1]
+        return [
+            f"https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/{path}",
+            f"https://registry.npmmirror.com/-/binary/python-build-standalone/{path}",
+            url,
+        ]
+    if parsed.scheme == "https" and parsed.hostname == "codeload.github.com":
+        return [f"https://gh-proxy.com/{url}", url]
+    return [url]
 
 
 def download(url, destination, digest=None):
@@ -35,21 +51,25 @@ def download(url, destination, digest=None):
             if digest is None or hashlib.file_digest(source, "sha256").hexdigest() == digest:
                 return destination
     partial = destination.with_suffix(destination.suffix + ".part")
-    for attempt in range(3):
-        try:
-            print(f"Downloading {destination.name}", flush=True)
-            with urlopen(url, timeout=40) as response, partial.open("wb") as target:
-                shutil.copyfileobj(response, target)
-            if digest:
-                with partial.open("rb") as source:
-                    if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-                        raise ValueError(f"Checksum mismatch: {destination.name}")
-            partial.replace(destination)
-            return destination
-        except OSError:
-            if attempt == 2:
-                raise
-            time.sleep(2)
+    last_error = None
+    for candidate in download_candidates(url):
+        for attempt in range(3):
+            try:
+                print(f"Downloading {destination.name} from {candidate}", flush=True)
+                with urlopen(candidate, timeout=40) as response, partial.open("wb") as target:
+                    shutil.copyfileobj(response, target)
+                if digest:
+                    with partial.open("rb") as source:
+                        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                            raise ValueError(f"Checksum mismatch: {destination.name}")
+                partial.replace(destination)
+                return destination
+            except (OSError, ValueError) as error:
+                last_error = error
+                if attempt == 2:
+                    break
+                time.sleep(2)
+    raise last_error
 
 
 def prepare_sdk(cache, version, windows):

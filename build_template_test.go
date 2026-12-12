@@ -138,3 +138,14 @@ func TestValidateAndPublishWebTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestSDKSelection(t *testing.T) {
+	for engine, want := range map[string]string{"4.6.stable": "4.0.11", "4.8.stable": "6.0.12"} {
+		for _, format := range []string{"web", "minigame"} {
+			plan := buildRequest{Version: engine, Format: format, Target: "template_release", Output: t.TempDir()}
+			if err := plan.validate(); err != nil || plan.SDK != want {
+				t.Fatalf("%s %s: SDK %q, err %v", format, engine, plan.SDK, err)
+			}
+		}
+	}
+}

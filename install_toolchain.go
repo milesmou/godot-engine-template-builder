@@ -43,6 +43,9 @@ type toolAssets struct {
 }
 
 func assetsForSDK(version string) (toolAssets, error) {
+	if !supportedSDK(version) {
+		return toolAssets{}, fmt.Errorf("不支持的 emsdk 版本 %q", version)
+	}
 	revision, nodeVersion, compilerHash := "7033fec38817ec01909b044ea0193ddd5057255c", "22.16.0",
 		"bd2094ca9bde5df25020a46ece7f56b622d1d22214fbd12950b01b952dd40084"
 	if version == "6.0.12" {
@@ -108,7 +111,7 @@ func assetsForSDK(version string) (toolAssets, error) {
 
 var installToolchainLock sync.Mutex
 
-func (desktop *Desktop) InstallToolchain(ctx context.Context, godotVersion string) error {
+func (desktop *Desktop) InstallToolchain(ctx context.Context, version, path string) error {
 	if !installToolchainLock.TryLock() {
 		return fmt.Errorf("已有编译工具安装任务在运行")
 	}
@@ -119,20 +122,23 @@ func (desktop *Desktop) InstallToolchain(ctx context.Context, godotVersion strin
 	if err != nil {
 		return err
 	}
-	version := emscriptenVersion(godotVersion)
+	current, err := resolveTools(root, cache, version, path)
+	if err != nil {
+		return err
+	}
+	if checkToolchain(ctx, current, version).Ready {
+		return nil
+	}
 	assets, err := assetsForSDK(version)
 	if err != nil {
 		return err
 	}
-	if desktop.CheckToolchain(ctx, godotVersion).Ready {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer cancel()
-	return installTools(ctx, root, cache, version, assets)
+	return installTools(ctx, root, cache, version, assets, current, path != "")
 }
 
-func installTools(ctx context.Context, root, cache, version string, assets toolAssets) error {
+func installTools(ctx context.Context, root, cache, version string, assets toolAssets, current bundledToolchain, local bool) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
@@ -141,7 +147,6 @@ func installTools(ctx context.Context, root, cache, version string, assets toolA
 		return err
 	}
 	defer os.RemoveAll(stage)
-	current := toolchainPaths(root, cache, version)
 	staged := toolchainPaths(stage, cache, version)
 
 	if _, err := runVersion(ctx, current.python, nil, "-IB", "-c", "import compression.zstd"); err != nil {
@@ -171,8 +176,10 @@ func installTools(ctx context.Context, root, cache, version string, assets toolA
 		}
 	}
 	toolInstallProgress.set("checking", "编译工具", 0, 0)
-	if checkToolchain(ctx, current, version).Ready {
+	if status := checkToolchain(ctx, current, version); status.Ready {
 		return nil
+	} else if local {
+		return fmt.Errorf("检查本地 emsdk 失败：%s", status.Detail)
 	}
 	if err := os.MkdirAll(staged.sdk, 0700); err != nil {
 		return err
@@ -250,7 +257,7 @@ func extractArchive(ctx context.Context, filename, dest string, options ...strin
 func downloadTool(ctx context.Context, name string, asset toolAsset, file *os.File) error {
 	client := &http.Client{Timeout: 12 * time.Minute}
 	var err error
-	sources := append(append([]string{}, asset.mirrors...), asset.url)
+	sources := downloadCandidates(asset.url, asset.mirrors)
 	for index, source := range sources {
 		if err := file.Truncate(0); err != nil {
 			return err

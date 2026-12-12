@@ -45,6 +45,98 @@ const downloadDetails = byID("tool-download");
 const downloadSource = byID("tool-source");
 const switchSourceButton = byID("switch-tool-source");
 const toolchainLabel = byID("toolchain-status");
+const sdkDialog = byID("sdk-dialog");
+const sdkList = byID("sdk-list");
+const sdkStorageKey = "godot-template-builder.sdk-paths.v1";
+const sdkError = byID("sdk-error");
+const sdkVersions = [...new Set(versions.map(defaultSDK))].sort();
+let sdkPaths = {};
+try {
+  const saved = JSON.parse(localStorage.getItem(sdkStorageKey));
+  for (const version of sdkVersions) {
+    if (typeof saved?.[version] === "string") sdkPaths[version] = saved[version];
+  }
+} catch {
+  setStatus("无法读取本地 emsdk 配置，已使用默认版本", true);
+}
+
+function defaultSDK(version) {
+  return version.startsWith("4.8.") ? "6.0.12" : "4.0.11";
+}
+
+function sdkFor(engine) {
+  const version = defaultSDK(engine);
+  return { version, path: sdkPaths[version] ?? "" };
+}
+
+byID("configure-sdk").onclick = () => {
+  sdkError.hidden = true;
+  sdkList.replaceChildren(...sdkVersions.map(version => {
+    const row = document.createElement("div");
+    const label = document.createElement("label");
+    label.textContent = version;
+    const path = document.createElement("input");
+    path.readOnly = true;
+    path.name = version;
+    label.htmlFor = path.id = "sdk-" + version;
+    path.placeholder = "由应用管理";
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.textContent = "清除";
+    clear.setAttribute("aria-label", "清除 " + version + " 的本地目录");
+    const setPath = value => {
+      path.value = path.title = value;
+      clear.disabled = !value;
+      sdkError.hidden = true;
+    };
+    setPath(sdkPaths[version] ?? "");
+    clear.onclick = () => setPath("");
+    const browse = document.createElement("button");
+    browse.type = "button";
+    browse.textContent = "浏览…";
+    browse.setAttribute("aria-label", "选择本地 emsdk " + version);
+    browse.onclick = async () => {
+      sdkError.hidden = true;
+      try {
+        if (!window.mygo) throw new Error("请在桌面应用中选择目录");
+        const sdk = await window.mygo.call("Desktop.ChooseSDK");
+        if (!sdk?.path || !path.isConnected || !sdkDialog.open) return;
+        if (sdk.version !== version) {
+          throw new Error(`所选目录是 emsdk ${sdk.version}，请选择 ${version} 的根目录。`);
+        }
+        setPath(sdk.path);
+      } catch (error) {
+        sdkError.textContent = error.message ?? String(error);
+        sdkError.hidden = false;
+      }
+    };
+    row.append(label, path, browse, clear);
+    return row;
+  }));
+  sdkDialog.showModal();
+};
+
+byID("sdk-reset").onclick = () => {
+  for (const row of sdkList.children) row.lastElementChild.click();
+  sdkError.hidden = true;
+};
+
+sdkDialog.querySelector("form").onsubmit = event => {
+  if (event.submitter?.value !== "save") return;
+  event.preventDefault();
+  const next = Object.fromEntries(new FormData(event.target));
+  try {
+    localStorage.setItem(sdkStorageKey, JSON.stringify(next));
+  } catch {
+    byID("sdk-error").textContent = "无法保存 emsdk 配置，请检查本地存储空间";
+    byID("sdk-error").hidden = false;
+    return;
+  }
+  sdkPaths = next;
+  sdkDialog.close();
+  if (profile) refreshToolchain();
+  setStatus("emsdk 配置已保存");
+};
 
 function setStatus(message, error = false) {
   status.textContent = message;
@@ -183,16 +275,26 @@ async function refreshToolchain() {
   }
   label.textContent = "正在检查编译工具";
   try {
-    const tools = await window.mygo.call("Desktop.CheckToolchain", profile.version);
+    const sdk = sdkFor(profile.version);
+    const tools = await window.mygo.call("Desktop.CheckToolchain", sdk.version, sdk.path);
     if (request !== toolchainCheck) return;
     panel.dataset.ready = String(tools.ready);
     label.textContent = tools.ready ? "编译工具就绪" : "编译工具未安装或不完整";
     panel.title = tools.detail;
     toolchainReady = tools.ready;
     updateBuildButton();
-    installButton.hidden = tools.ready;
+    installButton.hidden = tools.ready || tools.invalidSDK;
+    if (sdk.path) {
+      panel.title = [sdk.path, tools.detail].filter(Boolean).join("\n");
+      installButton.textContent = "安装 Python / SCons";
+      if (tools.invalidSDK) {
+        label.textContent = "本地 emsdk 不可用";
+        details.textContent = tools.detail;
+        return;
+      }
+    }
     installButton.disabled = tools.ready;
-    const requiredSDK = `Emscripten ${tools.emscripten}`;
+    const requiredSDK = `${sdk.path ? "本地 " : ""}Emscripten ${tools.emscripten}`;
     details.textContent = tools.ready ? `${tools.python} · SCons ${tools.scons} · ${requiredSDK}` : `需要 ${requiredSDK}`;
   } catch (error) {
     if (request !== toolchainCheck) return;
@@ -252,7 +354,8 @@ async function installTools() {
   toolchainLabel.textContent = "正在准备编译工具";
   refreshToolchain();
   try {
-    const installation = window.mygo.call("Desktop.InstallToolchain", version);
+    const sdk = sdkFor(version);
+    const installation = window.mygo.call("Desktop.InstallToolchain", sdk.version, sdk.path);
     pollInstallProgress(request);
     await installation;
   } catch (error) {
@@ -264,6 +367,7 @@ async function installTools() {
     switchSourceButton.hidden = true;
     switchSourceButton.disabled = true;
     if (profile) await refreshToolchain();
+    else updateBuildButton();
   }
 }
 
@@ -434,6 +538,7 @@ function run(action) {
 }
 
 function updateBuildButton() {
+  byID("configure-sdk").disabled = Boolean(installRequest) || buildRunning || buildStarting;
   buildButton.disabled = !toolchainReady || buildRunning || buildStarting;
   buildButton.textContent = buildRunning ? "构建中…" : "开始构建";
 }
@@ -604,7 +709,8 @@ buildButton.onclick = run(async () => {
     const target = plan.format === "minigame" ? "template_release" : plan.target;
     const disabled = plan.format === "minigame" ? plan.minigameDisabled : plan.disabled;
     const options = buildArguments(plan.version, target, disabled).slice(2);
-    await window.mygo.call("Desktop.StartBuild", { version: plan.version, format: plan.format, target, output: plan.output, options });
+    const sdk = sdkFor(plan.version);
+    await window.mygo.call("Desktop.StartBuild", { version: plan.version, emsdkPath: sdk.path, format: plan.format, target, output: plan.output, options });
     buildRunning = true;
     setStatus("正在准备构建");
     if (buildPoll) await buildPoll;

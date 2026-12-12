@@ -22,6 +22,7 @@
       <div class="sidebar-actions">
         <button id="import" type="button">导入配置</button>
         <button id="export" type="button">导出配置</button>
+        <button id="configure-sdk" type="button">emsdk 配置</button>
         <input id="import-file" type="file" accept=".json,application/json" hidden>
       </div>
     </aside>
@@ -94,6 +95,19 @@
       <p id="empty-status" role="status"></p>
     </main>
   </div>
+  <dialog id="sdk-dialog" aria-labelledby="sdk-title">
+    <form method="dialog">
+      <h2 id="sdk-title">emsdk 配置</h2>
+      <p>为每个版本选择对应的本地 emsdk 根目录（含 upstream）。留空时由应用管理。</p>
+      <div id="sdk-list"></div>
+      <p id="sdk-error" role="alert" class="danger-text" hidden></p>
+      <div class="dialog-actions">
+        <button id="sdk-reset" type="button" class="text-button">恢复默认</button>
+        <button value="cancel">取消</button>
+        <button value="save" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="save-dialog" aria-labelledby="save-title" aria-describedby="save-description">
     <form method="dialog">
       <h2 id="save-title">保存配置？</h2>

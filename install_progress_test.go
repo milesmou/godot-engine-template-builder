@@ -8,9 +8,58 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestToolArchiveAcrossRestarts(t *testing.T) {
+	defer toolInstallProgress.set("", "", 0, 0)
+	const payload = "0123456789"
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("Content-Length", "10")
+			fmt.Fprint(w, payload[:4])
+			return
+		case 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case 3:
+			if r.Header.Get("Range") != "bytes=4-" {
+				t.Error("restart did not resume the partial download")
+			}
+		}
+		http.ServeContent(w, r, "archive", time.Time{}, strings.NewReader(payload))
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	asset := toolAsset{url: server.URL, sha256: fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))}
+	fetch := func() (string, error) { return toolArchive(t.Context(), dir, "Node.js", asset) }
+	if _, err := fetch(); err == nil {
+		t.Fatal("accepted an incomplete download")
+	}
+	path, err := fetch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetch(); err != nil || requests.Load() != 3 {
+		t.Fatalf("complete archive was not reused: %v, requests=%d", err, requests.Load())
+	}
+	for _, bad := range []string{"bad", "longer than the file"} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fetch(); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != payload {
+			t.Fatalf("failed to repair archive: %q, %v", data, err)
+		}
+	}
+}
 
 func TestSwitchToolchainSource(t *testing.T) {
 	defer toolInstallProgress.set("", "", 0, 0)

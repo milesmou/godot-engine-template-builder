@@ -32,7 +32,7 @@ let profiles = structuredClone(defaults);
 let profile;
 let toolchainCheck = 0;
 let installRequest = null;
-let toolchainReady = false;
+let readySDK = null;
 let buildRunning = false;
 let buildStarting = false;
 let buildPoll = null;
@@ -79,7 +79,6 @@ byID("configure-sdk").onclick = () => {
     path.readOnly = true;
     path.name = version;
     label.htmlFor = path.id = "sdk-" + version;
-    path.placeholder = "由应用管理";
     const clear = document.createElement("button");
     clear.type = "button";
     clear.textContent = "清除";
@@ -135,7 +134,6 @@ sdkDialog.querySelector("form").onsubmit = event => {
   sdkPaths = next;
   sdkDialog.close();
   if (profile) refreshToolchain();
-  setStatus("emsdk 配置已保存");
 };
 
 function setStatus(message, error = false) {
@@ -192,6 +190,7 @@ function selectProfile(id) {
   byID("editor").hidden = !saved;
   byID("empty-state").hidden = Boolean(saved);
   if (!saved) {
+    ++toolchainCheck;
     profile = null;
     renderProfiles();
     return;
@@ -252,19 +251,19 @@ function renderBuildSettings() {
   byID("minigame-settings").hidden = !isMinigame;
 }
 
-async function refreshToolchain() {
+async function refreshToolchain(previousInstall = null) {
   const request = ++toolchainCheck;
   const panel = byID("toolchain");
   const label = toolchainLabel;
   const details = byID("toolchain-versions");
   panel.dataset.ready = "false";
-  toolchainReady = false;
+  readySDK = null;
   panel.dataset.installing = String(Boolean(installRequest));
   panel.title = "";
   updateBuildButton();
   installButton.disabled = true;
-  installButton.hidden = false;
-  installButton.textContent = installRequest ? "安装中…" : "安装";
+  installButton.hidden = !installRequest;
+  installButton.textContent = installRequest ? "安装中…" : "重试";
   details.textContent = "Python · SCons · Emscripten";
   details.hidden = Boolean(installRequest);
   if (installRequest) return;
@@ -276,23 +275,23 @@ async function refreshToolchain() {
   label.textContent = "正在检查编译工具";
   try {
     const sdk = sdkFor(profile.version);
-    const tools = await window.mygo.call("Desktop.CheckToolchain", sdk.version, sdk.path);
+    let tools = await window.mygo.call("Desktop.CheckToolchain", sdk.version, sdk.path);
     if (request !== toolchainCheck) return;
+    if (sdk.path && tools.invalidSDK) {
+      sdk.path = "";
+      tools = await window.mygo.call("Desktop.CheckToolchain", sdk.version, sdk.path);
+      if (request !== toolchainCheck) return;
+    }
+    const alreadyTried = previousInstall?.version === sdk.version && previousInstall.path === sdk.path;
+    if (!tools.ready && !alreadyTried && !tools.invalidSDK) {
+      return installTools(sdk);
+    }
     panel.dataset.ready = String(tools.ready);
     label.textContent = tools.ready ? "编译工具就绪" : "编译工具未安装或不完整";
-    panel.title = tools.detail;
-    toolchainReady = tools.ready;
+    panel.title = [sdk.path, tools.detail].filter(Boolean).join("\n");
+    readySDK = tools.ready ? sdk : null;
     updateBuildButton();
-    installButton.hidden = tools.ready || tools.invalidSDK;
-    if (sdk.path) {
-      panel.title = [sdk.path, tools.detail].filter(Boolean).join("\n");
-      installButton.textContent = "安装 Python / SCons";
-      if (tools.invalidSDK) {
-        label.textContent = "本地 emsdk 不可用";
-        details.textContent = tools.detail;
-        return;
-      }
-    }
+    installButton.hidden = tools.ready;
     installButton.disabled = tools.ready;
     const requiredSDK = `${sdk.path ? "本地 " : ""}Emscripten ${tools.emscripten}`;
     details.textContent = tools.ready ? `${tools.python} · SCons ${tools.scons} · ${requiredSDK}` : `需要 ${requiredSDK}`;
@@ -300,6 +299,7 @@ async function refreshToolchain() {
     if (request !== toolchainCheck) return;
     label.textContent = "无法检查编译工具";
     panel.title = error instanceof Error ? error.message : String(error);
+    installButton.hidden = false;
     installButton.disabled = false;
   }
 }
@@ -324,9 +324,7 @@ function renderInstallProgress({ phase, tool, downloaded, total, bytesPerSecond,
   downloadSource.hidden = !source;
   downloadSource.textContent = source ? `· 源 ${source}` : "";
   request.sourceID = sourceID;
-  switchSourceButton.hidden = !source;
-  switchSourceButton.disabled = !canSwitch || request.switchingSourceID === sourceID;
-  switchSourceButton.title = canSwitch ? "切换到下一个下载源" : "没有其他可用的下载源";
+  switchSourceButton.hidden = !source || !canSwitch || request.switchingSourceID === sourceID;
   downloadDetails.hidden = phase !== "downloading";
   if (downloadDetails.hidden) return;
   const progress = total > 0
@@ -345,16 +343,14 @@ async function pollInstallProgress(request) {
   if (installRequest === request) setTimeout(() => pollInstallProgress(request), 400);
 }
 
-async function installTools() {
+async function installTools(sdk) {
   if (installRequest || !profile || !window.mygo) return;
-  const version = profile.version;
   const request = {};
   installRequest = request;
   setStatus("");
   toolchainLabel.textContent = "正在准备编译工具";
   refreshToolchain();
   try {
-    const sdk = sdkFor(version);
     const installation = window.mygo.call("Desktop.InstallToolchain", sdk.version, sdk.path);
     pollInstallProgress(request);
     await installation;
@@ -365,19 +361,18 @@ async function installTools() {
     downloadDetails.hidden = true;
     downloadSource.hidden = true;
     switchSourceButton.hidden = true;
-    switchSourceButton.disabled = true;
-    if (profile) await refreshToolchain();
+    if (profile) await refreshToolchain(sdk);
     else updateBuildButton();
   }
 }
 
-installButton.onclick = installTools;
+installButton.onclick = () => refreshToolchain();
 switchSourceButton.onclick = run(async () => {
   const request = installRequest;
-  if (!request || switchSourceButton.disabled) return;
+  if (!request || switchSourceButton.hidden) return;
   const sourceID = request.sourceID;
   request.switchingSourceID = sourceID;
-  switchSourceButton.disabled = true;
+  switchSourceButton.hidden = true;
   let switched = false;
   try {
     switched = await window.mygo.call("Desktop.SwitchToolchainSource", sourceID);
@@ -538,8 +533,8 @@ function run(action) {
 }
 
 function updateBuildButton() {
-  byID("configure-sdk").disabled = Boolean(installRequest) || buildRunning || buildStarting;
-  buildButton.disabled = !toolchainReady || buildRunning || buildStarting;
+  byID("configure-sdk").disabled = buildRunning || buildStarting;
+  buildButton.disabled = !readySDK || buildRunning || buildStarting;
   buildButton.textContent = buildRunning ? "构建中…" : "开始构建";
 }
 
@@ -704,6 +699,7 @@ byID("show-log").onclick = showBuildLog;
 buildButton.onclick = run(async () => {
   if (buildButton.disabled) return;
   const selectedProfile = profile;
+  const sdk = readySDK;
   const plan = validate(selectedProfile);
   buildStarting = true;
   buildFailureShown = false;
@@ -722,7 +718,6 @@ buildButton.onclick = run(async () => {
     const target = plan.format === "minigame" ? "template_release" : plan.target;
     const disabled = plan.format === "minigame" ? plan.minigameDisabled : plan.disabled;
     const options = buildArguments(plan.version, target, disabled).slice(2);
-    const sdk = sdkFor(plan.version);
     await window.mygo.call("Desktop.StartBuild", { version: plan.version, emsdkPath: sdk.path, format: plan.format, target, output: plan.output, options });
     buildRunning = true;
     setStatus("正在准备构建");

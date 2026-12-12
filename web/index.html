@@ -68,8 +68,8 @@
           </div>
           <div class="toolchain-actions">
             <span id="toolchain-versions">Python · SCons · Emscripten</span>
-            <button id="switch-tool-source" type="button" hidden disabled>换源</button>
-            <button id="install-tools" type="button" disabled>安装</button>
+            <button id="switch-tool-source" type="button" title="切换到下一个下载源" hidden>换源</button>
+            <button id="install-tools" type="button" hidden disabled>重试</button>
           </div>
         </div>
       </div>
@@ -99,7 +99,7 @@
   <dialog id="sdk-dialog" aria-labelledby="sdk-title">
     <form method="dialog">
       <h2 id="sdk-title">emsdk 配置</h2>
-      <p>为每个版本选择对应的本地 emsdk 根目录（含 upstream）。留空时由应用管理。</p>
+      <p>选择对应版本的本地 emsdk 根目录（含 upstream），也可留空。</p>
       <div id="sdk-list"></div>
       <p id="sdk-error" role="alert" class="danger-text" hidden></p>
       <div class="dialog-actions">

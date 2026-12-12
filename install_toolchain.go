@@ -148,9 +148,10 @@ func installTools(ctx context.Context, root, cache, version string, assets toolA
 	}
 	defer os.RemoveAll(stage)
 	staged := toolchainPaths(stage, cache, version)
+	downloads := filepath.Join(cache, "toolchain-downloads")
 
 	if _, err := runVersion(ctx, current.python, nil, "-IB", "-c", "import compression.zstd"); err != nil {
-		if err := unpackTool(ctx, "Python", assets.python, stage); err != nil {
+		if err := unpackTool(ctx, downloads, "Python", assets.python, stage); err != nil {
 			return fmt.Errorf("安装 Python：%w", err)
 		}
 		toolInstallProgress.set("checking", "Python", 0, 0)
@@ -165,7 +166,7 @@ func installTools(ctx context.Context, root, cache, version string, assets toolA
 		if err := os.MkdirAll(filepath.Dir(staged.scons), 0700); err != nil {
 			return err
 		}
-		if err := unpackTool(ctx, "SCons", assets.scons, filepath.Dir(staged.scons)); err != nil {
+		if err := unpackTool(ctx, downloads, "SCons", assets.scons, filepath.Dir(staged.scons)); err != nil {
 			return fmt.Errorf("安装 SCons：%w", err)
 		}
 		if err := os.WriteFile(staged.scons, []byte(sconsLauncher), 0600); err != nil {
@@ -184,7 +185,7 @@ func installTools(ctx context.Context, root, cache, version string, assets toolA
 	if err := os.MkdirAll(staged.sdk, 0700); err != nil {
 		return err
 	}
-	if err := unpackTool(ctx, "Node.js", assets.node, staged.sdk); err != nil {
+	if err := unpackTool(ctx, downloads, "Node.js", assets.node, staged.sdk); err != nil {
 		return fmt.Errorf("安装 Node.js：%w", err)
 	}
 	if err := os.Rename(filepath.Join(staged.sdk, assets.nodeFolder), filepath.Join(staged.sdk, "node")); err != nil {
@@ -196,7 +197,7 @@ func installTools(ctx context.Context, root, cache, version string, assets toolA
 		}
 	}
 	compilerName := "Emscripten " + version
-	if err := unpackTool(ctx, compilerName, assets.compiler, staged.sdk, "--exclude", "install/emscripten/test"); err != nil {
+	if err := unpackTool(ctx, downloads, compilerName, assets.compiler, staged.sdk, "--exclude", "install/emscripten/test"); err != nil {
 		return fmt.Errorf("安装 Emscripten %s：%w", version, err)
 	}
 	if err := os.Rename(filepath.Join(staged.sdk, "install"), filepath.Join(staged.sdk, "upstream")); err != nil {
@@ -227,22 +228,45 @@ func publishTool(source, target string) error {
 	return nil
 }
 
-func unpackTool(ctx context.Context, name string, asset toolAsset, dest string, options ...string) error {
-	archive, err := os.CreateTemp(dest, ".download-*")
+func unpackTool(ctx context.Context, downloads, name string, asset toolAsset, dest string, options ...string) error {
+	filename, err := toolArchive(ctx, downloads, name, asset)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(archive.Name())
-	err = downloadTool(ctx, name, asset, archive)
-	closeErr := archive.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
+	if asset.sha256 == "" {
+		defer os.Remove(filename)
 	}
 	toolInstallProgress.set("extracting", name, 0, 0)
-	return extractArchive(ctx, archive.Name(), dest, options...)
+	return extractArchive(ctx, filename, dest, options...)
+}
+
+func toolArchive(ctx context.Context, downloads, name string, asset toolAsset) (string, error) {
+	if err := os.MkdirAll(downloads, 0700); err != nil {
+		return "", err
+	}
+	var archive *os.File
+	var err error
+	// Only reuse bytes across installations when the asset has a pinned digest.
+	if asset.sha256 == "" {
+		archive, err = os.CreateTemp(downloads, ".download-*")
+	} else {
+		archive, err = os.OpenFile(filepath.Join(downloads, asset.sha256), os.O_CREATE|os.O_RDWR, 0600)
+	}
+	if err != nil {
+		return "", err
+	}
+	err = downloadTool(ctx, name, asset, archive)
+	closeErr := archive.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		if asset.sha256 == "" {
+			os.Remove(archive.Name())
+		}
+		return "", err
+	}
+	return archive.Name(), nil
 }
 
 func extractArchive(ctx context.Context, filename, dest string, options ...string) error {
@@ -255,12 +279,20 @@ func extractArchive(ctx context.Context, filename, dest string, options ...strin
 }
 
 func downloadTool(ctx context.Context, name string, asset toolAsset, file *os.File) error {
+	if asset.sha256 != "" {
+		toolInstallProgress.set("verifying", name, 0, 0)
+		if verifyArchive(file, asset.sha256) == nil {
+			return nil
+		}
+	}
 	client := &http.Client{Timeout: 12 * time.Minute}
 	var err error
 	sources := downloadCandidates(asset.url, asset.mirrors)
 	for index, source := range sources {
-		if err := file.Truncate(0); err != nil {
-			return err
+		if index > 0 || asset.sha256 == "" {
+			if err := file.Truncate(0); err != nil {
+				return err
+			}
 		}
 		parsed, parseErr := url.Parse(source)
 		if parseErr != nil {
@@ -276,7 +308,20 @@ func downloadTool(ctx context.Context, name string, asset toolAsset, file *os.Fi
 		toolInstallProgress.beginSource(parsed.Host, switchSource)
 		for attempt := 0; attempt < 2; attempt++ {
 			err = downloadToolAttempt(sourceContext, client, name, source, file)
-			if err == nil || sourceContext.Err() != nil {
+			if sourceContext.Err() != nil {
+				break
+			}
+			if err != nil {
+				continue
+			}
+			toolInstallProgress.set("verifying", name, 0, 0)
+			err = verifyArchive(file, asset.sha256)
+			if err == nil {
+				break
+			}
+			// A corrupt cached prefix must not survive the retry.
+			if truncateErr := file.Truncate(0); truncateErr != nil {
+				err = truncateErr
 				break
 			}
 		}
@@ -289,11 +334,7 @@ func downloadTool(ctx context.Context, name string, asset toolAsset, file *os.Fi
 			continue
 		}
 		if err == nil {
-			toolInstallProgress.set("verifying", name, 0, 0)
-			err = verifyArchive(file, asset.sha256)
-			if err == nil {
-				return nil
-			}
+			return nil
 		}
 	}
 	return err
@@ -336,6 +377,11 @@ func downloadToolAttempt(ctx context.Context, client *http.Client, name, url str
 	defer response.Body.Close()
 	total := max(response.ContentLength, 0)
 	switch {
+	case response.StatusCode == http.StatusRequestedRangeNotSatisfiable && offset > 0:
+		if err := file.Truncate(0); err != nil {
+			return err
+		}
+		return fmt.Errorf("下载位置已失效")
 	case response.StatusCode == http.StatusOK:
 		if err := file.Truncate(0); err != nil {
 			return err

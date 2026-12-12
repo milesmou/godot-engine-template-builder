@@ -155,10 +155,10 @@ func checkToolchain(ctx context.Context, tools bundledToolchain, version string)
 	var err error
 	status.Python, err = runVersion(ctx, tools.python, nil, "-IB", "--version")
 	if err == nil {
-		_, err = runVersion(ctx, tools.node, nil, "--version")
+		status.SCons, err = runVersion(ctx, tools.python, nil, "-IB", tools.scons, "--version")
 	}
 	if err == nil {
-		status.SCons, err = runVersion(ctx, tools.python, nil, "-IB", tools.scons, "--version")
+		_, err = runVersion(ctx, tools.node, nil, "--version")
 	}
 	if err == nil {
 		var config string
